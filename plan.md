@@ -67,16 +67,18 @@
    - CRT shaders (F2: off, clean scanlines, arcade CRT; Metal, D3D12, Vulkan) — done
    - debugger: disassemblers for all four CPUs, side-effect-free peek, breakpoints and stepping, imgui-eacp views (F12: CPU, memory, graphics, audio sync) — done
 
-## Status at the stopping point (2026-12-17)
-- All test suites pass on studio (AppleClang), linux (gcc, clang Debug) and win (MSVC), including the slow suites.
+## Status at the stopping point (2026-12-17, second pass)
+- All 73 test suites pass on studio (AppleClang), linux (gcc, clang Debug) and win (MSVC), slow suites included, in both Debug and Release. No assertion fires in Debug.
+- Warnings are on for all our own targets, using eacp's helper (`/W4`; `-Wall -Wextra -Wpedantic`, plus `-Wshorten-64-to-32` on clang), and our code builds with zero warnings on all four compilers. `-Wshadow` and `-Wconversion` were measured and left off: they mostly flag eacp's own constructor-parameter naming and sign conversions.
+- The Emulator rejects unknown options and bad values: it prints an error plus help and exits with code 2, or 1 if ROMs fail to load. It no longer falls back to the test pattern when a requested machine or ROM set fails.
+- Headless runs namcoz80maze on its homebrew program. The build writes the synthetic ROM set to files, and a fixed 240-frame hash matches on all compilers.
+- Debugger: a step from a halted CPU stops at the wake-up, or after a limit (default one frame), on all four CPUs. A breakpoint pauses the scheduler's time slice instead of cutting it short, so runs with breaks are identical to runs without them (tested on a two-CPU machine).
 - The Emulator has been checked on screen on Windows only (test pattern, the 8080 board rotated portrait, all three CRT presets). Metal and Vulkan have only been built.
-- Debugger: 68/68 tests with it on all three boxes. The overlay was seen working on Windows; breakpoints, stepping and register edits are covered by unit tests but were not clicked through in the app.
+- The debugger overlay was seen working on Windows. Breakpoints, stepping and register edits are covered by unit tests but were not clicked through in the app.
 
 ## Next steps
-- Debugger polish: click through breakpoints/stepping in the app, see it on macOS and Linux, check NamcoZ80Maze's views, stepping a halted CPU (currently runs to frame end), exact interrupt placement around breakpoints.
-- Run a Debug build so assertions are exercised (recent checks were Release/RelWithDebInfo).
-- A Headless way to run namcoz80maze on its homebrew test program (it needs the synthetic data written as files).
-- Fix the small items the full check found: the Emulator ignores bad command-line options and opens anyway; a few warnings appear under `-Wall -Wextra` / `/W4`; our targets build with no warning flags at all, so turn them on.
+- Debugger polish: click through breakpoints and stepping in the app (including the new halted-step behaviour), see it on macOS and Linux, and check NamcoZ80Maze's views.
+- On Windows the Emulator is a GUI app, so its error messages don't show in a plain console. Fixing that needs EACP to attach to the parent console.
 - Audio pacing fallback for games whose refresh rate is far from the display's.
 - Raster effects in the boards (they draw at frame end), more Z80 boards using the AY/SN chips, a 6502 and a 6809 board.
 - A settings store (EACP has none), so the CRT preset and controls persist.

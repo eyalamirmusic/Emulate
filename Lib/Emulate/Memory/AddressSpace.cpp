@@ -10,7 +10,8 @@ namespace Emulate
 {
 namespace
 {
-constexpr int maxAddressBits = 24;
+// Read only by asserts, as are isValidRange and lengthOf below.
+[[maybe_unused]] constexpr int maxAddressBits = 24;
 
 std::uint32_t bitsBelowHighestSet(std::uint32_t value) noexcept
 {
@@ -20,7 +21,8 @@ std::uint32_t bitsBelowHighestSet(std::uint32_t value) noexcept
     return value;
 }
 
-bool isValidRange(AddressRange range, std::uint32_t addressMask) noexcept
+[[maybe_unused]] bool isValidRange(AddressRange range,
+                                   std::uint32_t addressMask) noexcept
 {
     if (range.start > range.end || range.end > addressMask)
         return false;
@@ -35,7 +37,7 @@ bool isValidRange(AddressRange range, std::uint32_t addressMask) noexcept
     return (varying & range.mirror) == 0;
 }
 
-std::uint32_t lengthOf(AddressRange range) noexcept
+[[maybe_unused]] std::uint32_t lengthOf(AddressRange range) noexcept
 {
     return range.end - range.start + 1;
 }

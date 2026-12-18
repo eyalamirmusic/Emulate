@@ -178,19 +178,19 @@ void Midway8080BW::setUpSounds(const SampleSet& samples, std::uint32_t loopingSo
 
 std::uint8_t Midway8080BW::readPort(std::uint32_t port)
 {
-    auto& inputs = getInputs();
+    auto& controls = getInputs();
 
     switch (port)
     {
         case 0:
             return static_cast<std::uint8_t>((dips.port0 & port0DipMask) | alwaysHigh
-                                             | inputs.pack(port0Buttons));
+                                             | controls.pack(port0Buttons));
         case 1:
             return static_cast<std::uint8_t>(port1AlwaysHigh
-                                             | inputs.pack(port1Buttons));
+                                             | controls.pack(port1Buttons));
         case 2:
             return static_cast<std::uint8_t>((dips.port2 & port2DipMask)
-                                             | inputs.pack(port2Buttons));
+                                             | controls.pack(port2Buttons));
         case 3:
             return readShifter();
         case 6:
@@ -266,8 +266,8 @@ void Midway8080BW::interrupt(int vector)
 
 void Midway8080BW::armForNextFrame(Timer& timer, int line)
 {
-    auto frame = timing.getFrameAt(getScheduler().getCurrentTime());
-    timer.startAt(timing.getLineStart(frame + 1, line));
+    auto currentFrame = timing.getFrameAt(getScheduler().getCurrentTime());
+    timer.startAt(timing.getLineStart(currentFrame + 1, line));
 }
 
 void Midway8080BW::checkWatchdog()

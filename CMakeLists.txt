@@ -47,3 +47,10 @@ endif ()
 if (EMULATE_BUILD_TESTS)
     add_subdirectory(Tests)
 endif ()
+
+# Last, once every target of ours exists. Only for our own build: a project
+# that fetches Emulate builds it on its own flags, as it does every package.
+if (PROJECT_IS_TOP_LEVEL)
+    include(EmulateWarnings)
+    emulate_set_warnings()
+endif ()

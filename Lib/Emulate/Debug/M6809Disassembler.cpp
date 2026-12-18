@@ -83,7 +83,7 @@ struct Decoded
     Operand operand = Operand::none;
 
     // A or B, for the read-modify-write group on an accumulator (NEGA).
-    std::string_view suffix;
+    std::string_view suffix {};
 };
 
 Operand modeForColumn(int high, bool sixteenBitImmediate)

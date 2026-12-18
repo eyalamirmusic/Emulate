@@ -101,7 +101,7 @@ private:
     struct Watch
     {
         Processor* processor = nullptr;
-        eacp::Vector<std::uint32_t> breakpoints;
+        eacp::Vector<std::uint32_t> breakpoints {};
 
         // The instruction a stop was made before, which runs when the machine
         // carries on rather than stopping it again.

@@ -19,10 +19,10 @@ struct RomFile
     std::string name;
     int offset = 0;
     int size = 0;
-    std::optional<std::uint32_t> crc32;
+    std::optional<std::uint32_t> crc32 {};
 
     // Lowercase hex; empty when not checked.
-    std::string sha256;
+    std::string sha256 {};
 };
 
 // How a board's ROM region is assembled from files: its size, what fills the

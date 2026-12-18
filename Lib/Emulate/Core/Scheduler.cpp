@@ -87,7 +87,7 @@ void Scheduler::addProcessor(Processor& processor)
 
 void Scheduler::addTimer(Timer& timer)
 {
-    for (auto* other: timers)
+    for ([[maybe_unused]] auto* other: timers)
         assert(other->getName() != timer.getName());
 
     timers.add(&timer);

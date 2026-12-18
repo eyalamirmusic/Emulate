@@ -109,16 +109,16 @@ int SN76489::step()
             toneThreeRose = true;
     }
 
-    auto rate = noiseControl & 0x03;
+    auto noiseRate = noiseControl & 0x03;
 
-    if (rate == 3)
+    if (noiseRate == 3)
     {
         if (toneThreeRose)
             shiftNoise();
     }
     else if (--counters[3] <= 0)
     {
-        counters[3] = 0x10 << rate;
+        counters[3] = 0x10 << noiseRate;
         outputs[3] = !outputs[3];
 
         if (outputs[3])

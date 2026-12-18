@@ -249,15 +249,16 @@ std::uint8_t NamcoZ80Maze::readInputs(std::uint32_t offset)
     constexpr auto testSwitchBit = std::uint8_t {0x10};
     constexpr auto cabinetBit = std::uint8_t {0x80};
 
-    auto& inputs = getInputs();
+    auto& controls = getInputs();
 
     switch (offset >> 6)
     {
         case 0:
-            return static_cast<std::uint8_t>(~inputs.pack(in0Buttons) | rackTestBit);
+            return static_cast<std::uint8_t>(~controls.pack(in0Buttons)
+                                             | rackTestBit);
         case 1:
         {
-            auto value = static_cast<std::uint8_t>(~inputs.pack(in1Buttons)
+            auto value = static_cast<std::uint8_t>(~controls.pack(in1Buttons)
                                                    & ~(testSwitchBit | cabinetBit));
 
             if (!options.testSwitch)
@@ -339,8 +340,8 @@ void NamcoZ80Maze::onVblank()
         irq.raise();
     }
 
-    auto frame = timing.getFrameAt(getScheduler().getCurrentTime());
-    vblank.startAt(timing.getLineStart(frame + 1, vblankLine));
+    auto currentFrame = timing.getFrameAt(getScheduler().getCurrentTime());
+    vblank.startAt(timing.getLineStart(currentFrame + 1, vblankLine));
 
     checkWatchdog();
 }

@@ -57,7 +57,7 @@ Machine::Machine(MachineInfo infoToUse)
 
 void Machine::addDevice(Device& device)
 {
-    for (auto* other: devices)
+    for ([[maybe_unused]] auto* other: devices)
         assert(other->getName() != device.getName());
 
     devices.add(&device);
