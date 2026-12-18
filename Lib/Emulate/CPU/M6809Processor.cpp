@@ -98,7 +98,8 @@ std::int64_t M6809Processor::execute(std::int64_t cycles)
     {
         if (core.isWaiting())
         {
-            cyclesIntoSlice = cycles;
+            cyclesIntoSlice +=
+                limitIdle(core.registers.pc, cycles - cyclesIntoSlice);
             break;
         }
 

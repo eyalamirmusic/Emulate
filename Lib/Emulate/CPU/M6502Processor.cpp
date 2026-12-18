@@ -84,7 +84,8 @@ std::int64_t M6502Processor::execute(std::int64_t cycles)
     {
         if (isIdle())
         {
-            cyclesIntoSlice = cycles;
+            cyclesIntoSlice +=
+                limitIdle(core.registers.pc, cycles - cyclesIntoSlice);
             break;
         }
 

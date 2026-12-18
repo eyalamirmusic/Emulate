@@ -91,7 +91,8 @@ public:
 
     // The current machine time: inside a processor's execute() that
     // processor's own time, otherwise the end of the last slice (or the time
-    // of the timer being fired).
+    // of the timer being fired). While a break has paused a slice, the time
+    // the processor it paused in stopped at.
     Time getCurrentTime() const noexcept;
 
     // The end of the last completed slice. Every processor has run at least
@@ -123,15 +124,22 @@ public:
     Time getQuantum() const noexcept { return quantum; }
 
     // For a debugger: called from inside a processor's execute() (by its
-    // ExecutionMonitor, at a breakpoint or the end of a step), it ends the
-    // slice at that processor's time and makes runUntil() return after it,
-    // short of its target. The processor may have used no cycles at all.
-    // Calling runUntil() again carries on from there. Without breaks the
-    // scheduler runs exactly as it would with no debugger.
+    // ExecutionMonitor, at a breakpoint or the end of a step), it pauses the
+    // running slice at that processor's time and makes runUntil() return
+    // there, short of its target. The processor may have used no cycles at
+    // all. The slice is paused, not cut: the next runUntil() first finishes it
+    // exactly as it would have run, that processor carrying on to the slice's
+    // end, then the processors after it, then the timers and synchronizations
+    // due. So a break moves no slice boundary, interrupt or timer, and the run
+    // gives the same results as one without breaks. Save states wait for the
+    // slice to finish.
     void requestBreak() noexcept;
 
     // Whether the last runUntil() returned at a break.
     bool stoppedAtBreak() const noexcept { return breakTaken; }
+
+    // Whether a break has paused a slice part way (see requestBreak()).
+    bool isPaused() const noexcept { return pausedProcessor != nullptr; }
 
     const eacp::Vector<Processor*>& getProcessors() const noexcept
     {
@@ -152,7 +160,7 @@ private:
 
     Timer* findNextTimer() const noexcept;
     Time getNextSliceEnd(Time target) const noexcept;
-    void runSlice(Time end);
+    bool finishSlice();
     void runProcessor(Processor& processor);
     void fireDueEvents();
     bool runPendingSynchronizations();
@@ -168,6 +176,12 @@ private:
     bool stopRequested = false;
     bool breakRequested = false;
     bool breakTaken = false;
+
+    // The slice in progress: the index of the next processor to run in it,
+    // and the one a break paused it in.
+    int nextProcessor = 0;
+    Processor* pausedProcessor = nullptr;
+
     std::uint64_t nextSequence = 0;
 };
 

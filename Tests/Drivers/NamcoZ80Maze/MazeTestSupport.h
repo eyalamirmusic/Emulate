@@ -228,6 +228,44 @@ inline eacp::Span<const std::uint8_t> spanOf(const Bytes& bytes)
     return {bytes.data(), bytes.size()};
 }
 
+inline Bytes slice(const Bytes& region, int offset, int size)
+{
+    auto bytes = Bytes {};
+
+    for (auto i = 0; i < size; ++i)
+        bytes.add(region[offset + i]);
+
+    return bytes;
+}
+
+// Writes a region as the board driver's ROM set: a file per chip, under the
+// default file names, in `folder` (which must exist).
+inline void writeRomSet(const eacp::FilePath& folder, const Bytes& region)
+{
+    using DriversTestSupport::writeBytes;
+
+    auto files = Emulate::getNamcoZ80MazeDefaultFiles();
+
+    for (auto index = 0; index < 4; ++index)
+        writeBytes(folder / files.program[index],
+                   slice(region, index * 0x1000, 0x1000));
+
+    writeBytes(folder / files.tiles,
+               slice(region, NamcoZ80Maze::tileRomOffset, NamcoZ80Maze::tileRomSize));
+    writeBytes(
+        folder / files.sprites,
+        slice(region, NamcoZ80Maze::spriteRomOffset, NamcoZ80Maze::spriteRomSize));
+    writeBytes(
+        folder / files.colourProm,
+        slice(region, NamcoZ80Maze::colourPromOffset, NamcoZ80Maze::colourPromSize));
+    writeBytes(
+        folder / files.lookupProm,
+        slice(region, NamcoZ80Maze::lookupPromOffset, NamcoZ80Maze::lookupPromSize));
+    writeBytes(
+        folder / files.soundProm,
+        slice(region, NamcoZ80Maze::soundPromOffset, NamcoZ80Maze::soundPromSize));
+}
+
 // A resistor network's level, 0-255, for the set bits: each bit's
 // conductance over the network's total.
 inline int dacLevel(int bits, std::initializer_list<double> resistors)

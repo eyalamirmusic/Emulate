@@ -5,3 +5,10 @@ if (TARGET EmulateMachineList AND TARGET EmulateDrivers)
             SOURCES TestMachineTests.cpp
             TARGETS EmulateMachineList EmulateTestMachine)
 endif ()
+
+# The Emulator's command line, read without opening its window.
+if (TARGET EmulatorCommandLine)
+    nano_add_executable(EmulatorCommandLineTests
+            SOURCES EmulatorCommandLineTests.cpp
+            TARGETS EmulatorCommandLine)
+endif ()

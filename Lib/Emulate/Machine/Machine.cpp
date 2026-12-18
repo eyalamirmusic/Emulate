@@ -99,7 +99,7 @@ bool Machine::advanceFrame()
 
     scheduler.runUntil(end);
 
-    if (scheduler.stoppedAtBreak() && scheduler.getSliceTime() < end) [[unlikely]]
+    if (scheduler.isPaused()) [[unlikely]]
         return false;
 
     frame.number = frameNumber;

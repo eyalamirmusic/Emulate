@@ -146,9 +146,10 @@ std::int64_t Z80Processor::execute(std::int64_t cycles)
         if (core.isIdle())
         {
             // Halted: the rest of the slice is internal no-ops, which still
-            // count R up. The slice is far below int range.
-            auto remaining =
-                std::min<std::int64_t>(cycles - cyclesIntoSlice, 1 << 30);
+            // count R up. The slice is far below int range. idle() rounds up
+            // to whole no-ops, so idling in parts ends where one idle would.
+            auto remaining = std::min<std::int64_t>(
+                limitIdle(core.registers.pc, cycles - cyclesIntoSlice), 1 << 30);
             cyclesIntoSlice += core.idle(static_cast<int>(remaining));
             break;
         }

@@ -20,7 +20,7 @@ endfunction()
 
 emulate_add_replay_test(saveStateReplays)
 
-# The Midway 8080 board on the drivers suite's homebrew test ROM, assembled by
+# The boards on the drivers suite's homebrew test programs, assembled by
 # Tests/Drivers (built with DriversTests, so only when the tests are).
 if (TARGET EmulateDrivers AND EMULATE_BUILD_TESTS)
     set(boardTestRom "${CMAKE_BINARY_DIR}/Tests/Drivers/TestRoms/BoardTest.bin")
@@ -35,4 +35,19 @@ if (TARGET EmulateDrivers AND EMULATE_BUILD_TESTS)
     # No --machine: the ROMs match no game, so the generic board takes them.
     add_test(NAME Headless/identifiesBoard
             COMMAND Headless --roms ${boardTestRom} --frames 1)
+
+    # The Namco Z80 maze board on its homebrew program and the synthetic
+    # graphics and PROMs, written as a ROM set folder by Tests/Drivers.
+    set(mazeRomSet "${CMAKE_BINARY_DIR}/Tests/Drivers/TestRoms/MazeRomSet")
+
+    add_test(NAME Headless/runsNamcoZ80Maze
+            COMMAND ${CMAKE_COMMAND}
+            -DHEADLESS=$<TARGET_FILE:Headless>
+            "-DMACHINE_ARGS=--machine;namcoz80maze;--roms;${mazeRomSet}"
+            -DFRAMES=240
+            -DEXPECTED=e0b402c558c1a16d60fd14a401231ed38e1669c9
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/FrameHashes.cmake)
+
+    emulate_add_replay_test(namcoz80mazeStateReplays
+            --machine namcoz80maze --roms ${mazeRomSet})
 endif ()

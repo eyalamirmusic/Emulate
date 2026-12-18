@@ -1,4 +1,5 @@
 #include "AudioOutput.h"
+#include "CommandLine.h"
 #include "Controls.h"
 #include "EmulationThread.h"
 #include "ScreenView.h"
@@ -6,7 +7,6 @@
 
 #include <MachineList.h>
 
-#include <eacp/Core/App/Args.h>
 #include <eacp/Core/App/App.h>
 #include <eacp/Core/Threads/Timer.h>
 #include <eacp/Core/Utils/Console.h>
@@ -16,6 +16,7 @@
 #include <eacp/Graphics/Graphics/Keyboard.h>
 #include <eacp/Graphics/Input/GameInput.h>
 
+#include <functional>
 #include <optional>
 
 namespace
@@ -54,41 +55,6 @@ std::string describe(const AudioOutput::Status& status)
         status.isAtRateLimit ? " (at its limit)" : "");
 }
 
-// `Emulator [--machine <name>] [--roms <folder, zip or image>] [--rom-file
-// <name>]... [--games <list.json>]`. ROMs without a machine are identified.
-struct CommandLine
-{
-    std::string machine;
-    MachineSettings settings;
-    std::optional<std::string> games;
-    std::optional<std::string> crt;
-};
-
-CommandLine parseCommandLine()
-{
-    auto commandLine = CommandLine {};
-
-    auto cli = eacp::Args::Parser {
-        "Emulator",
-        "Runs a machine in a window, with its sound on the default output."};
-    cli.option("--machine", "-m", commandLine.machine, "the machine to run");
-    cli.option("--roms", commandLine.settings.roms, "a ROM folder, zip or image");
-    cli.option("--rom-file",
-               commandLine.settings.romFiles,
-               "a ROM file name in the folder or zip, repeated in socket order");
-    cli.option("--games", commandLine.games, "a JSON game list to add");
-    cli.option("--crt", commandLine.crt, "the screen's look: off, clean or arcade");
-
-    if (cli.exitCodeFor(cli.parse()))
-        return {};
-
-    if (commandLine.games)
-        if (auto error = addGameList(*commandLine.games); !error.empty())
-            eacp::Console::printError(error);
-
-    return commandLine;
-}
-
 eacp::FilePath getStateFile(const DriverInfo& driver)
 {
     return eacp::FilePath::appSupportDirectory() / "States"
@@ -115,48 +81,15 @@ struct Session
     EmulationThread emulation {*machine, driver.name, getStateFile(driver)};
 };
 
-eacp::OwningPointer<Session> createSession(std::string_view name,
-                                           const MachineSettings& settings)
+// The machine main() loaded before the loop started, taken once. An app made
+// again (Apps::restart) loads it again.
+eacp::OwningPointer<Session> createStartingSession(const CommandLine& commandLine,
+                                                   LoadedMachine& starting)
 {
-    auto error = std::string {};
-    auto* driver = resolveDriver(name, settings, error);
+    if (!starting.isValid())
+        starting = loadDriver(*commandLine.driver, commandLine.settings);
 
-    if (driver == nullptr)
-    {
-        eacp::Console::printError(error);
-        return {};
-    }
-
-    auto loaded = loadDriver(*driver, settings);
-
-    if (!loaded.isValid())
-    {
-        eacp::Console::printError(loaded.error);
-        return {};
-    }
-
-    return eacp::makeOwned<Session>(*driver, std::move(loaded.machine));
-}
-
-eacp::OwningPointer<Session> createStartingSession(const CommandLine& commandLine)
-{
-    if (auto session = createSession(commandLine.machine, commandLine.settings))
-        return session;
-
-    return createSession(getDefaultMachineName(), {});
-}
-
-CrtPreset getStartingPreset(const CommandLine& commandLine)
-{
-    if (!commandLine.crt)
-        return CrtPreset::off;
-
-    if (auto preset = parseCrtPreset(*commandLine.crt))
-        return *preset;
-
-    eacp::Console::printError("unknown --crt look: " + *commandLine.crt
-                              + " (expected off, clean or arcade)");
-    return CrtPreset::off;
+    return eacp::makeOwned<Session>(*commandLine.driver, std::move(starting.machine));
 }
 } // namespace
 
@@ -170,12 +103,13 @@ CrtPreset getStartingPreset(const CommandLine& commandLine)
 // store yet).
 struct EmulatorApp
 {
-    EmulatorApp()
+    EmulatorApp(const CommandLine& commandLine, LoadedMachine& starting)
+        : session(createStartingSession(commandLine, starting))
     {
         view.onRefresh = [this] { onRefresh(); };
         view.takePicture = [this] { return session->emulation.takePicture(); };
         view.setRotation(session->machine->getInfo().rotation);
-        view.setPreset(getStartingPreset(commandLine));
+        view.setPreset(commandLine.crt);
 
         overlay.connect(session->emulation.getDebugBridge(), session->audio);
         window.setContentView(overlay);
@@ -279,8 +213,7 @@ struct EmulatorApp
         lastStatus = status;
     }
 
-    CommandLine commandLine = parseCommandLine();
-    eacp::OwningPointer<Session> session = createStartingSession(commandLine);
+    eacp::OwningPointer<Session> session;
     ScreenView view;
     DebuggerOverlay overlay {view};
     eacp::Graphics::Window window {emulatorWindowOptions(session->driver)};
@@ -289,7 +222,25 @@ struct EmulatorApp
     eacp::Threads::Timer statusTimer {[this] { reportAudio(); }, 1};
 };
 
+// The command line is read and the machine loaded before the loop starts, so
+// a bad option, an unknown machine or ROMs that do not load exit with an error
+// and no window.
 int main(int argc, char* argv[])
 {
-    return eacp::Apps::run<EmulatorApp>(argc, argv);
+    eacp::Apps::setCommandLineArgs(argc, argv);
+
+    auto commandLine = CommandLine {};
+
+    if (auto code = parseCommandLine(argc, argv, commandLine))
+        return *code;
+
+    auto starting = loadDriver(*commandLine.driver, commandLine.settings);
+
+    if (!starting.isValid())
+    {
+        eacp::Console::printError("Emulator: " + starting.error);
+        return 1;
+    }
+
+    return eacp::Apps::run<EmulatorApp>(std::cref(commandLine), std::ref(starting));
 }

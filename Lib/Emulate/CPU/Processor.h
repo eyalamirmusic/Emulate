@@ -34,6 +34,16 @@ public:
     virtual ~ExecutionMonitor() = default;
 
     virtual bool shouldStop(Processor& processor, std::uint32_t pc) = 0;
+
+    // Asked instead of shouldStop() while the processor is halted, waiting
+    // for something to wake it (HALT, SYNC, CWAI, RDY held low), before it
+    // idles `cycles` cycles at `pc`. Returns how many of them it may idle:
+    // fewer stops it once those are idled, and then the monitor has asked the
+    // scheduler to break. A pause in idling changes nothing about the run.
+    virtual std::int64_t limitIdle(Processor&, std::uint32_t, std::int64_t cycles)
+    {
+        return cycles;
+    }
 };
 
 // A device the scheduler runs in time slices: a CPU, or anything else that
@@ -43,7 +53,7 @@ public:
 // an instruction). The scheduler then keeps its cycle count and so its time.
 //
 // A processor that is halted, waiting for an interrupt, burns the budget and
-// returns it. A processor that is suspended (held in reset, bus granted away)
+// returns it (a debugger may cut that short, see limitIdle()). A processor that is suspended (held in reset, bus granted away)
 // is not run; the scheduler moves its clock along with the slice instead.
 class Processor : public Device
 {
@@ -126,6 +136,13 @@ protected:
     bool shouldStopAt(std::uint32_t pc)
     {
         return monitor != nullptr && monitor->shouldStop(*this, pc);
+    }
+
+    // For execute(), while halted: how many of the `cycles` left in the slice
+    // to idle (see ExecutionMonitor::limitIdle). All of them without a monitor.
+    std::int64_t limitIdle(std::uint32_t pc, std::int64_t cycles)
+    {
+        return monitor == nullptr ? cycles : monitor->limitIdle(*this, pc, cycles);
     }
 
 private:

@@ -103,6 +103,9 @@ Time Scheduler::getCurrentTime() const noexcept
     if (running != nullptr)
         return running->getCurrentTime();
 
+    if (pausedProcessor != nullptr)
+        return pausedProcessor->getLocalTime();
+
     return now;
 }
 
@@ -116,20 +119,57 @@ void Scheduler::runUntil(Time target)
     assert(running == nullptr);
 
     breakTaken = false;
-    fireDueEvents();
+
+    // A slice a break paused is finished first, as if it had never stopped.
+    if (pausedProcessor != nullptr) [[unlikely]]
+    {
+        pausedProcessor = nullptr;
+
+        if (!finishSlice())
+            return;
+    }
+    else
+    {
+        fireDueEvents();
+    }
 
     while (now < target)
     {
-        runSlice(getNextSliceEnd(target));
-        fireDueEvents();
+        sliceEnd = getNextSliceEnd(target);
+        nextProcessor = 0;
+
+        if (!finishSlice()) [[unlikely]]
+            return;
+    }
+}
+
+bool Scheduler::finishSlice()
+{
+    for (; nextProcessor < processors.size(); ++nextProcessor)
+    {
+        auto* processor = processors[nextProcessor];
+
+        if (processor->isSuspended())
+            continue;
+
+        runProcessor(*processor);
 
         if (breakRequested) [[unlikely]]
         {
             breakRequested = false;
             breakTaken = true;
-            return;
+            pausedProcessor = processor;
+            return false;
         }
     }
+
+    for (auto* processor: processors)
+        if (processor->isSuspended())
+            processor->skipTo(sliceEnd);
+
+    now = std::max(now, sliceEnd);
+    fireDueEvents();
+    return true;
 }
 
 void Scheduler::requestBreak() noexcept
@@ -174,6 +214,12 @@ void Scheduler::onTimerArmed(Timer& timer) noexcept
 {
     if (running != nullptr && timer.getFireTime() < sliceEnd)
         endSliceAt(timer.getFireTime());
+
+    // Armed while a break has paused a slice (from the debugger, say): the
+    // rest of the slice ends no later than the timer, as a slice that is
+    // running would.
+    if (pausedProcessor != nullptr && timer.getFireTime() < sliceEnd)
+        sliceEnd = std::max(timer.getFireTime(), pausedProcessor->getLocalTime());
 }
 
 Timer* Scheduler::findNextTimer() const noexcept
@@ -206,21 +252,6 @@ Time Scheduler::getNextSliceEnd(Time target) const noexcept
     return std::max(end, now);
 }
 
-void Scheduler::runSlice(Time end)
-{
-    sliceEnd = end;
-
-    for (auto* processor: processors)
-        if (!processor->isSuspended())
-            runProcessor(*processor);
-
-    for (auto* processor: processors)
-        if (processor->isSuspended())
-            processor->skipTo(sliceEnd);
-
-    now = std::max(now, sliceEnd);
-}
-
 void Scheduler::runProcessor(Processor& processor)
 {
     auto budget = processor.cyclesAt(sliceEnd) - processor.getTotalCycles();
@@ -239,7 +270,10 @@ void Scheduler::runProcessor(Processor& processor)
     running = nullptr;
     processor.addCycles(used);
 
-    if (stopRequested)
+    // A break pauses the slice rather than ending it (see requestBreak()). A
+    // processor stops at the first boundary after an endSlice(), before its
+    // monitor is asked again, so a break never comes after one.
+    if (stopRequested && !breakRequested)
         sliceEnd = std::min(sliceEnd, std::max(now, processor.getLocalTime()));
 
     stopRequested = false;
@@ -288,6 +322,7 @@ void Scheduler::fireDueEvents()
 void Scheduler::reflect(Miro::Reflector& ref)
 {
     assert(pendingSynchronizations.empty());
+    assert(pausedProcessor == nullptr);
 
     auto table = TimerTable {timers};
     ref["now"](now);

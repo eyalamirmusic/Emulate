@@ -109,7 +109,8 @@ std::int64_t I8080Processor::execute(std::int64_t cycles)
     {
         if (isIdle())
         {
-            cyclesIntoSlice = cycles;
+            cyclesIntoSlice +=
+                limitIdle(core.registers.pc, cycles - cyclesIntoSlice);
             break;
         }
 

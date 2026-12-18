@@ -1,6 +1,7 @@
 # DebugTests: the debugger's side of the core. The disassemblers and peek need
 # nothing but the core; breakpoints and stepping run on the 8080 adapter, and
-# the processor debug interface needs all four CPU cores.
+# the processor debug interface, halted steps and break determinism need all
+# four CPU cores.
 nano_add_executable(DebugTests
         SOURCES DisassemblerTests.cpp PeekTests.cpp
         TARGETS Emulate)
@@ -13,5 +14,6 @@ endif ()
 
 if (TARGET emulate-i8080 AND TARGET emulate-z80 AND TARGET emulate-m6502
         AND TARGET emulate-m6809)
-    target_sources(DebugTests PRIVATE ProcessorDebugTests.cpp)
+    target_sources(DebugTests PRIVATE ProcessorDebugTests.cpp HaltedStepTests.cpp
+            BreakDeterminismTests.cpp)
 endif ()

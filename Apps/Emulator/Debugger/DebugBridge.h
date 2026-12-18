@@ -66,6 +66,10 @@ public:
     // thread then runs the frame on, which stops after the step.
     bool takeStepRequest() noexcept;
 
+    // Whether a step is still under way: one from a halted CPU can outlast
+    // the frame it started in.
+    bool isStepping() const noexcept { return debugger.isStepping(); }
+
     // Runs the frame on through the debugger: true when it finished, false
     // when it stopped first (which pauses).
     bool runFrame();

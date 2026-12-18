@@ -15,7 +15,6 @@ using namespace nano;
 using namespace MazeTestSupport;
 using DriversTestSupport::combineHashes;
 using DriversTestSupport::ScratchFolder;
-using DriversTestSupport::writeBytes;
 using Emulate::Button;
 
 namespace
@@ -150,36 +149,11 @@ auto tReplayHung = test("NamcoZ80MazeRun/saveStateKeepsTheWatchdogAndLatch") = [
     check(restored.getWatchdogResets() == 1);
 };
 
-Emulate::Bytes slice(const Emulate::Bytes& region, int offset, int size)
-{
-    auto bytes = Emulate::Bytes {};
-
-    for (auto i = 0; i < size; ++i)
-        bytes.add(region[offset + i]);
-
-    return bytes;
-}
-
 auto tDriver = test("NamcoZ80MazeRun/driverLoadsTheRomSetFromFiles") = []
 {
     auto region = makeProgramRegion();
     auto folder = ScratchFolder {"emulate-namcoz80maze"};
-    auto files = Emulate::getNamcoZ80MazeDefaultFiles();
-
-    for (auto index = 0; index < 4; ++index)
-        writeBytes(folder.path / files.program[index],
-                   slice(region, index * 0x1000, 0x1000));
-
-    writeBytes(folder.path / files.tiles,
-               slice(region, NamcoZ80Maze::tileRomOffset, 0x1000));
-    writeBytes(folder.path / files.sprites,
-               slice(region, NamcoZ80Maze::spriteRomOffset, 0x1000));
-    writeBytes(folder.path / files.colourProm,
-               slice(region, NamcoZ80Maze::colourPromOffset, 32));
-    writeBytes(folder.path / files.lookupProm,
-               slice(region, NamcoZ80Maze::lookupPromOffset, 256));
-    writeBytes(folder.path / files.soundProm,
-               slice(region, NamcoZ80Maze::soundPromOffset, 256));
+    writeRomSet(folder.path, region);
 
     auto registry = Emulate::DriverRegistry {};
     Emulate::addNamcoZ80MazeDrivers(registry);

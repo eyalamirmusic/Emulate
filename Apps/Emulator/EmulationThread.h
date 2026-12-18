@@ -69,6 +69,7 @@ public:
 private:
     void run();
     void runOneFrame();
+    void runStep();
     void runStateRequests();
     void stepBackOneFrame();
     void publishPicture();

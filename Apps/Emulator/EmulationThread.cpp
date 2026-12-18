@@ -108,7 +108,7 @@ void EmulationThread::run()
         if (debug.isPausedHere())
         {
             if (debug.takeStepRequest())
-                runOneFrame();
+                runStep();
 
             debug.publishSnapshot();
             continue;
@@ -125,6 +125,22 @@ void EmulationThread::run()
             runOneFrame();
 
         debug.publishSnapshot();
+    }
+}
+
+// A step from a halted CPU waits up to a frame's time for it to wake, so it
+// can run past the end of the frame it started in: frames run on until it
+// stops. The cap only matters for a CPU held suspended, which never steps.
+void EmulationThread::runStep()
+{
+    constexpr auto maxFrames = 3;
+
+    for (auto i = 0; i < maxFrames; ++i)
+    {
+        runOneFrame();
+
+        if (!debug.isStepping())
+            return;
     }
 }
 

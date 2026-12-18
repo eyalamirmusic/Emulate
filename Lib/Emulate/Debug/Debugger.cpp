@@ -2,10 +2,13 @@
 
 #include "../Machine/Machine.h"
 
+#include <algorithm>
+
 namespace Emulate
 {
 Debugger::Debugger(Machine& machineToUse)
     : machine(machineToUse)
+    , haltedStepLimit(machine.getInfo().frameRate.timeOf(1))
 {
     for (auto* processor: machine.getProcessors())
         watches.add({processor});
@@ -81,6 +84,7 @@ void Debugger::step(Processor& processor)
     armed = Armed::step;
     armedProcessor = &processor;
     stepStarted = false;
+    idleStepStarted = false;
     updateMonitors();
 }
 
@@ -153,6 +157,43 @@ bool Debugger::shouldStop(Processor& processor, std::uint32_t pc)
     }
 
     return false;
+}
+
+std::int64_t
+    Debugger::limitIdle(Processor& processor, std::uint32_t pc, std::int64_t cycles)
+{
+    if (armed != Armed::step || armedProcessor != &processor)
+        return cycles;
+
+    auto* watch = findWatch(processor);
+
+    if (watch == nullptr)
+        return cycles;
+
+    // The stepped instruction halted the processor: that is the step done.
+    if (stepStarted)
+    {
+        stopAt(*watch, pc);
+        return 0;
+    }
+
+    // Halted from the start: wait for a wake, up to the limit. Waking calls
+    // shouldStop(), which runs the step as usual.
+    auto cyclesNow = processor.getTotalCycles() + processor.getCyclesIntoSlice();
+
+    if (!idleStepStarted)
+    {
+        idleStepStarted = true;
+        idleStepDeadline = saturatingAdd(processor.getCurrentTime(), haltedStepLimit);
+    }
+
+    auto allowed = processor.cyclesAt(idleStepDeadline) - cyclesNow;
+
+    if (allowed >= cycles)
+        return cycles;
+
+    stopAt(*watch, pc);
+    return std::max<std::int64_t>(allowed, 0);
 }
 
 void Debugger::stopAt(Watch& watch, std::uint32_t pc)

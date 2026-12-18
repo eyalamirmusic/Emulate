@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../CPU/Processor.h"
+#include "../Core/Time.h"
 
 #include <eacp/Core/Utils/Containers.h>
 
@@ -20,7 +21,10 @@ class Machine;
 //
 // A stop leaves the machine part way into a frame, before the instruction it
 // stopped at. runFrame() carries on from there; that instruction runs first,
-// whatever breakpoint is on it. While stopped mid-frame the machine's state
+// whatever breakpoint is on it. A stop pauses the scheduler's slice rather
+// than cutting it (Scheduler::requestBreak), so carrying on gives exactly the
+// interrupts, timers, frames and audio of a run that never stopped. While
+// stopped mid-frame the machine's state
 // is not at a frame boundary: save states and rewind wait for the frame's end.
 //
 // Single-threaded like the rest of the core: use it on the thread that runs
@@ -47,7 +51,27 @@ public:
     // Arms one instruction of `processor`: the next runFrame() runs it and
     // stops before the one after. Other processors run alongside as the
     // scheduler interleaves them.
+    //
+    // A halted processor (HALT, HLT, SYNC, CWAI, a 6502 with RDY low or
+    // jammed) has no next instruction until something wakes it, so a step
+    // from there idles until it wakes, runs the first thing it does then
+    // (taking the interrupt that woke it, or the instruction after SYNC), and
+    // stops before the next instruction: at the handler's first one. If
+    // nothing wakes it within the halted-step limit of its own time, the step
+    // stops where it is, still halted, so a CPU halted for good cannot run
+    // away. A step that halts the processor (stepping HALT itself) stops as
+    // soon as it is halted. A step may outlast a frame: runFrame() returns
+    // true at the frame's end with the step still armed (see isStepping()),
+    // and the next runFrame() carries it on.
     void step(Processor& processor);
+
+    // Whether a step is armed and has not stopped yet.
+    bool isStepping() const noexcept { return armed == Armed::step; }
+
+    // How long a step from a halted processor waits for it to wake. A frame of
+    // the machine's time by default.
+    void setHaltedStepLimit(Time limit) noexcept { haltedStepLimit = limit; }
+    Time getHaltedStepLimit() const noexcept { return haltedStepLimit; }
 
     // Arms a stop before `processor` next runs the instruction at `address`.
     void runTo(Processor& processor, std::uint32_t address);
@@ -69,6 +93,9 @@ public:
     bool isMidFrame() const noexcept { return midFrame; }
 
     bool shouldStop(Processor& processor, std::uint32_t pc) override;
+    std::int64_t limitIdle(Processor& processor,
+                           std::uint32_t pc,
+                           std::int64_t cycles) override;
 
 private:
     struct Watch
@@ -101,6 +128,11 @@ private:
     Processor* armedProcessor = nullptr;
     std::uint32_t runToAddress = 0;
     bool stepStarted = false;
+
+    // A step from a halted processor: when it gives up waiting for a wake.
+    bool idleStepStarted = false;
+    Time idleStepDeadline;
+    Time haltedStepLimit;
 
     bool stopped = false;
     bool midFrame = false;
