@@ -1,0 +1,37 @@
+#pragma once
+
+// The emulation core: machine time, the scheduler, processors, memory maps,
+// sound and video output types and the machine base class. Nothing here knows
+// about windows, audio devices or host time.
+
+#include "Core/Device.h"
+#include "Core/Scheduler.h"
+#include "Core/Time.h"
+#include "CPU/InterruptLine.h"
+#include "CPU/Processor.h"
+#include "Debug/Debugger.h"
+#include "Debug/DebugViews.h"
+#include "Debug/Disassembler.h"
+#include "Input/Inputs.h"
+#include "Machine/Frame.h"
+#include "Machine/Machine.h"
+#include "Machine/MachineInfo.h"
+#include "Machine/Rewind.h"
+#include "Machine/StateFile.h"
+#include "Memory/AddressSpace.h"
+#include "Memory/Bank.h"
+#include "Memory/Ram.h"
+#include "Sound/AudioBlock.h"
+#include "Sound/AY8910.h"
+#include "Sound/SN76489.h"
+#include "Sound/SoundDevice.h"
+#include "Sound/StepAverager.h"
+#include "Sound/Wavetable.h"
+#include "Video/Bitmap.h"
+#include "Video/GfxDecoder.h"
+#include "Video/Palette.h"
+#include "Video/Picture.h"
+#include "Video/Rotation.h"
+#include "Video/ScreenTiming.h"
+#include "Video/Sprites.h"
+#include "Video/Tilemap.h"

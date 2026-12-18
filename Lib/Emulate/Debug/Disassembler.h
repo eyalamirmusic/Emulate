@@ -1,0 +1,45 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <string>
+
+namespace Emulate
+{
+// Reads one byte for a debugger, with no side effects: AddressSpace::peek(),
+// or a copy of memory taken earlier. Addresses passed are already wrapped to
+// the processor's address width.
+using PeekFunction = std::function<std::uint8_t(std::uint32_t address)>;
+
+// One decoded instruction: its text in the manufacturer's assembler syntax,
+// how many bytes it takes, and those bytes.
+struct Instruction
+{
+    static constexpr int maxLength = 8;
+
+    std::string text;
+    int length = 1;
+    std::array<std::uint8_t, maxLength> bytes {};
+};
+
+// Decodes the instruction at `address`. Never fails: a byte that starts no
+// instruction comes back as one byte of data.
+using Disassembler = Instruction (*)(const PeekFunction& peek, std::uint32_t address);
+
+// Intel mnemonics (MVI A,12h), hex with an h suffix, as the 8080 manual.
+Instruction disassembleI8080(const PeekFunction& peek, std::uint32_t address);
+
+// Zilog mnemonics (LD A,12h), including the CB, ED, DD and FD prefixed sets
+// and the undocumented IXH/IXL and DDCB forms.
+Instruction disassembleZ80(const PeekFunction& peek, std::uint32_t address);
+
+// MOS mnemonics (LDA #$12), including the NMOS chip's undocumented opcodes
+// under their common names.
+Instruction disassembleM6502(const PeekFunction& peek, std::uint32_t address);
+
+// Motorola mnemonics (LDA #$12, LDD <$40, LDX [$1234]), including the 10 and
+// 11 prefixed pages and every indexed addressing form.
+Instruction disassembleM6809(const PeekFunction& peek, std::uint32_t address);
+
+} // namespace Emulate
