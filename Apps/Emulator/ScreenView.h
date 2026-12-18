@@ -36,7 +36,8 @@ public:
     void setPreset(CrtPreset presetToUse);
     CrtPreset getPreset() const noexcept { return preset; }
 
-    std::function<void()> onRefresh = [] {};
+    // Given when the refresh arrived, in seconds on a steady clock.
+    std::function<void(double)> onRefresh = [](double) {};
 
     // Null when nothing new is ready; the last picture stays on screen.
     std::function<const Picture*()> takePicture = []

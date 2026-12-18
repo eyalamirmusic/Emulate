@@ -16,16 +16,18 @@ namespace Emulate
 // sits AudioSync's SyncedStream: a lock-free FIFO, and a resampler whose ratio
 // a rate controller nudges (by up to ±1%) to hold the FIFO half full, which
 // absorbs both the machine-to-device rate conversion and the drift between
-// the display clock that paces the emulation and the device's clock.
+// the display clock that paces the emulation and the device's clock. Paced by
+// audio instead, the emulation runs frames whenever getFramesWanted() says the
+// FIFO is short, and the ratio is held still.
 //
 // No device, or one that fails to open, leaves the app silent, never stopped.
 class AudioOutput
 {
 public:
-    // What the stream reports, for the status line and as the signals for
-    // falling back to pacing by audio: underruns (the FIFO ran dry), dropped
-    // frames (it overflowed), and a ratio adjustment pinned at its limit (the
-    // display's rate is too far from the machine's for resampling to absorb).
+    // What the stream reports, for the status line: underruns (the FIFO ran
+    // dry), dropped frames (it overflowed), and a ratio adjustment pinned at
+    // its limit (the display's rate is too far from the machine's for
+    // resampling to absorb, which automatic pacing avoids by pacing by audio).
     struct Status
     {
         bool operator==(const Status&) const noexcept = default;
@@ -48,6 +50,15 @@ public:
     void push(const AudioBlock& block) noexcept;
 
     Status getStatus() const noexcept;
+
+    // For pacing by audio, from any thread. How many sample frames (at the
+    // machine's rate) the stream needs to reach its target fill: zero or less
+    // when it has enough, and always zero while no device plays.
+    int getFramesWanted() const noexcept;
+
+    // Paced by audio, the emulation thread holds the fill itself, so the
+    // stream's ratio stays at its nominal value instead of being steered.
+    void setPacedByAudio(bool isPacedByAudio) noexcept;
 
 private:
     bool open(const MachineInfo& info);

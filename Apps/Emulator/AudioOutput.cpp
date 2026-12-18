@@ -151,4 +151,18 @@ AudioOutput::Status AudioOutput::getStatus() const noexcept
     status.fillLevel = stream.getFillLevel();
     return status;
 }
+
+int AudioOutput::getFramesWanted() const noexcept
+{
+    if (!isOpen.load(std::memory_order_acquire)
+        || hasMismatch.load(std::memory_order_relaxed))
+        return 0;
+
+    return stream.getTargetFrames() - stream.getNumReady();
+}
+
+void AudioOutput::setPacedByAudio(bool isPacedByAudio) noexcept
+{
+    stream.setRateControlEnabled(!isPacedByAudio);
+}
 } // namespace Emulate

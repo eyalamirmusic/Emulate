@@ -1,21 +1,36 @@
-# The command line and the CRT presets it names, apart from the app so the
-# tests can read command lines without a window.
+# The command line and the CRT presets and pacing it names, apart from the app
+# so the tests can read command lines and pick pacing without a window.
 add_library(EmulatorCommandLine STATIC
         CommandLine.cpp
         CommandLine.h
         CrtPresets.cpp
-        CrtPresets.h)
+        CrtPresets.h
+        Pacing.cpp
+        Pacing.h)
 
 target_include_directories(EmulatorCommandLine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(EmulatorCommandLine PUBLIC EmulateMachineList eacp-core)
+target_link_libraries(EmulatorCommandLine PRIVATE AudioSync)
 set_default_target_setting(EmulatorCommandLine)
+
+# What the Emulator keeps between runs (through SettingsStore) and the control
+# mapping that is part of it, apart from the app so the tests can load, save
+# and read them without a window.
+add_library(EmulatorSettings STATIC
+        Controls.cpp
+        Controls.h
+        EmulatorSettings.cpp
+        EmulatorSettings.h)
+
+target_include_directories(EmulatorSettings PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(EmulatorSettings PUBLIC
+        EmulatorCommandLine SettingsStore eacp-graphics)
+set_default_target_setting(EmulatorSettings)
 
 eacp_add_app(Emulator
         Main.cpp
         AudioOutput.cpp
         AudioOutput.h
-        Controls.cpp
-        Controls.h
         CrtShader.cpp
         CrtShader.h
         EmulationThread.cpp
@@ -28,7 +43,7 @@ eacp_add_app(Emulator
         DESCRIPTION "A machine's picture in a window and its sound on the default output.")
 
 target_link_libraries(Emulator PRIVATE
-        EmulatorCommandLine AudioSync eacp-sprites MakeASound)
+        EmulatorSettings AudioSync eacp-sprites MakeASound)
 set_target_properties(Emulator PROPERTIES MACOSX_BUNDLE TRUE)
 
 eacp_set_gui_subsystem(Emulator)

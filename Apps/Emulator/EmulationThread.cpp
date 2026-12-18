@@ -1,4 +1,5 @@
 #include "EmulationThread.h"
+#include "Pacing.h"
 
 #include <Emulate/Machine/StateFile.h>
 
@@ -12,6 +13,11 @@ namespace
 {
 // How long the thread waits for a request before checking whether to stop.
 constexpr auto requestTimeout = eacp::Time::MS {100};
+
+// The most frames one wake-up runs paced by audio: after a stall the stream
+// has drained, and refilling it a few frames at a time keeps the debugger and
+// the stop flag responsive.
+constexpr int maxFramesPerWake = 4;
 
 constexpr int numButtons = static_cast<int>(Button::count);
 static_assert(numButtons <= 32);
@@ -95,11 +101,31 @@ void EmulationThread::setRewinding(bool shouldRewind) noexcept
     rewinding = shouldRewind;
 }
 
+void EmulationThread::setPacedByAudio(bool shouldPaceByAudio) noexcept
+{
+    pacedByAudio = shouldPaceByAudio;
+}
+
+// Paced by audio, the thread wakes when the stream's surplus should have
+// played, or at a request, and runs what the stream is short of. Rewinding and
+// a debugger pause stay on the display's requests whatever the pacing.
 void EmulationThread::run()
 {
+    auto sampleRate = static_cast<double>(machine.getInfo().sampleRate);
+
     while (running.load())
     {
-        if (!frameRequested.waitFor(requestTimeout) || !running.load())
+        auto timeout = isRunningOnAudio()
+                           ? getAudioWait(getAudioWanted(), sampleRate)
+                           : requestTimeout;
+        auto wasRequested = frameRequested.waitFor(timeout);
+
+        if (!running.load())
+            continue;
+
+        auto numFrames = getFramesDue(wasRequested);
+
+        if (numFrames == 0 && !wasRequested)
             continue;
 
         debug.runCommands();
@@ -120,12 +146,39 @@ void EmulationThread::run()
             runStateRequests();
 
         if (rewinding.load() && isAtFrameBoundary)
-            stepBackOneFrame();
+        {
+            if (wasRequested)
+                stepBackOneFrame();
+        }
         else
-            runOneFrame();
+            runFrames(numFrames);
 
         debug.publishSnapshot();
     }
+}
+
+bool EmulationThread::isRunningOnAudio() const noexcept
+{
+    return pacedByAudio.load() && !rewinding.load() && !debug.isPausedHere();
+}
+
+int EmulationThread::getFramesDue(bool wasRequested) const noexcept
+{
+    if (!isRunningOnAudio())
+        return wasRequested ? 1 : 0;
+
+    auto& info = machine.getInfo();
+    auto frameHz = info.frameRate.toHz();
+    auto samplesPerFrame = frameHz > 0.0 ? info.sampleRate / frameHz : 0.0;
+
+    return getFramesToRun(getAudioWanted(), samplesPerFrame, maxFramesPerWake);
+}
+
+// Stops early if a frame stops the debugger.
+void EmulationThread::runFrames(int numFrames)
+{
+    for (auto i = 0; i < numFrames && !debug.isPausedHere(); ++i)
+        runOneFrame();
 }
 
 // A step from a halted CPU waits up to a frame's time for it to wake, so it

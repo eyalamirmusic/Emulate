@@ -157,7 +157,13 @@ void SyncedStream::pullBlock(Buffer& output, std::int64_t timeUs) noexcept
         priming.store(false, std::memory_order_relaxed);
     }
 
-    auto adjust = controller.update(fill, count / spec.outputRate);
+    auto adjust = 1.0;
+
+    if (rateControlEnabled.load(std::memory_order_relaxed))
+        adjust = controller.update(fill, count / spec.outputRate);
+    else
+        controller.reset();
+
     resampler.setRatioAdjust(adjust);
     ratioAdjust.store(adjust, std::memory_order_relaxed);
 
@@ -184,6 +190,16 @@ void SyncedStream::pullBlock(Buffer& output, std::int64_t timeUs) noexcept
 double SyncedStream::getRatioAdjust() const noexcept
 {
     return ratioAdjust.load(std::memory_order_relaxed);
+}
+
+void SyncedStream::setRateControlEnabled(bool shouldControl) noexcept
+{
+    rateControlEnabled.store(shouldControl, std::memory_order_relaxed);
+}
+
+bool SyncedStream::isRateControlEnabled() const noexcept
+{
+    return rateControlEnabled.load(std::memory_order_relaxed);
 }
 
 bool SyncedStream::isPriming() const noexcept

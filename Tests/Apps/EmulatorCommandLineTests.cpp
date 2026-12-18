@@ -40,7 +40,9 @@ auto tNoOptions = test("EmulatorCommandLine/noOptionsRunTheDefault") = []
     check(!parse({}, commandLine).has_value());
     check(commandLine.driver != nullptr);
     check(commandLine.driver->name == Emulate::getDefaultMachineName());
-    check(commandLine.crt == CrtPreset::off);
+    check(!commandLine.crt.has_value());
+    check(!commandLine.pacing.has_value());
+    check(!commandLine.settingsFile.has_value());
 };
 
 auto tValid = test("EmulatorCommandLine/validOptionsGoOn") = []
@@ -67,6 +69,29 @@ auto tMissingValue = test("EmulatorCommandLine/missingValueFails") = []
 
 auto tBadCrt = test("EmulatorCommandLine/unknownCrtLookFails") = []
 { check(parse({"--crt", "sepia"}) == eacp::Args::badArguments); };
+
+auto tPacing = test("EmulatorCommandLine/pacingIsRead") = []
+{
+    auto commandLine = CommandLine {};
+    check(!parse({"--pacing", "auto"}, commandLine).has_value());
+    check(commandLine.pacing == Emulate::PacingMode::automatic);
+
+    check(!parse({"--pacing", "audio"}, commandLine).has_value());
+    check(commandLine.pacing == Emulate::PacingMode::audio);
+
+    check(!parse({"--pacing", "display"}, commandLine).has_value());
+    check(commandLine.pacing == Emulate::PacingMode::display);
+};
+
+auto tSettingsFile = test("EmulatorCommandLine/settingsFileIsRead") = []
+{
+    auto commandLine = CommandLine {};
+    check(!parse({"--settings", "some/where.json"}, commandLine).has_value());
+    check(commandLine.settingsFile == std::optional<std::string> {"some/where.json"});
+};
+
+auto tBadPacing = test("EmulatorCommandLine/unknownPacingFails") = []
+{ check(parse({"--pacing", "vsync"}) == eacp::Args::badArguments); };
 
 auto tUnknownMachine = test("EmulatorCommandLine/unknownMachineFails") = []
 { check(parse({"--machine", "no-such-machine"}) == eacp::Args::badArguments); };

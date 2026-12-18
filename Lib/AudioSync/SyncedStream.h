@@ -92,6 +92,15 @@ public:
     // The adjustment the consumer last used.
     double getRatioAdjust() const noexcept;
 
+    // Whether the controller steers the ratio (the default). Off holds it at
+    // the nominal ratio, for a producer that paces itself by the fill (pushing
+    // whenever getNumReady() is below getTargetFrames()): that holds the fill
+    // already, and a controller on top would only drift the pitch. Safe from
+    // any thread, and kept by reset(); turned back on, the controller starts
+    // again with no learned drift.
+    void setRateControlEnabled(bool shouldControl) noexcept;
+    bool isRateControlEnabled() const noexcept;
+
     bool isPriming() const noexcept;
     std::int64_t getUnderruns() const noexcept;
     std::int64_t getDroppedFrames() const noexcept
@@ -114,6 +123,7 @@ private:
     int targetFrames = 0;
 
     std::atomic<double> ratioAdjust {1.0};
+    std::atomic<bool> rateControlEnabled {true};
     std::atomic<bool> priming {true};
     std::atomic<std::int64_t> underruns {0};
 

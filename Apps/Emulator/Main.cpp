@@ -2,6 +2,7 @@
 #include "CommandLine.h"
 #include "Controls.h"
 #include "EmulationThread.h"
+#include "EmulatorSettings.h"
 #include "ScreenView.h"
 #include "Debugger/DebuggerOverlay.h"
 
@@ -10,6 +11,7 @@
 #include <eacp/Core/App/App.h>
 #include <eacp/Core/Threads/Timer.h>
 #include <eacp/Core/Utils/Console.h>
+#include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Format.h>
 #include <eacp/Core/Utils/Strings.h>
 #include <eacp/Graphics/Graphics.h>
@@ -27,7 +29,10 @@ namespace Keys = eacp::Graphics::KeyCode;
 
 constexpr int initialScale = 3;
 
-eacp::Graphics::WindowOptions emulatorWindowOptions(const DriverInfo& driver)
+// The window opens where it was left, and at the size it had when that was for
+// the same machine.
+eacp::Graphics::WindowOptions emulatorWindowOptions(const DriverInfo& driver,
+                                                    const WindowPlacement& placement)
 {
     auto [width, height] = getDisplaySize(driver.machine);
 
@@ -37,11 +42,41 @@ eacp::Graphics::WindowOptions emulatorWindowOptions(const DriverInfo& driver)
     options.height = height * initialScale;
     options.minWidth = width;
     options.minHeight = height;
+
+    if (placement.isSaved)
+    {
+        options.initialPosition = eacp::Graphics::Point {placement.x, placement.y};
+
+        if (placement.machine == driver.name && placement.width > 0
+            && placement.height > 0)
+        {
+            options.width = placement.width;
+            options.height = placement.height;
+        }
+    }
+
     options.flags = {eacp::Graphics::WindowFlags::Titled,
                      eacp::Graphics::WindowFlags::Closable,
                      eacp::Graphics::WindowFlags::Miniaturizable,
                      eacp::Graphics::WindowFlags::Resizable};
     return options;
+}
+
+std::string
+    describe(const Pacing& pacing, double machineHz, std::optional<double> displayHz)
+{
+    auto display = displayHz ? eacp::Strings::format("{:.2f} Hz", *displayHz)
+                             : std::string {"not measured yet"};
+    auto how = std::string {"by the display, a frame every refresh"};
+
+    if (pacing.isByAudio)
+        how = "by audio";
+    else if (pacing.refreshesPerFrame > 1)
+        how = eacp::Strings::format("by the display, a frame every {} refreshes",
+                                    pacing.refreshesPerFrame);
+
+    return eacp::Strings::format(
+        "pacing: {} (machine {:.3f} Hz, display {})", how, machineHz, display);
 }
 
 std::string describe(const AudioOutput::Status& status)
@@ -53,6 +88,26 @@ std::string describe(const AudioOutput::Status& status)
         status.fillLevel,
         status.ratioAdjust,
         status.isAtRateLimit ? " (at its limit)" : "");
+}
+
+// The stored settings, or the defaults when there are none or they cannot be
+// read. A file that cannot be read is said on stderr and copied aside to
+// <file>.bad before the next save replaces it.
+EmulatorSettings loadSettings(eacp::Settings::Store& store)
+{
+    auto settings = EmulatorSettings {};
+
+    if (store.load(settings) == eacp::Settings::LoadResult::unreadable)
+    {
+        auto& file = store.getFile();
+        auto copy = eacp::FilePath {file.str() + ".bad"};
+        eacp::Files::copyFile(file, copy);
+        eacp::Console::printError("settings: could not read " + file.nativeString()
+                                  + ", using the defaults (a copy is in "
+                                  + copy.nativeString() + ")");
+    }
+
+    return settings;
 }
 
 eacp::FilePath getStateFile(const DriverInfo& driver)
@@ -70,6 +125,7 @@ struct Session
         , machine(std::move(machineToUse))
     {
         emulation.onAudio = [this](const AudioBlock& block) { audio.push(block); };
+        emulation.getAudioWanted = [this] { return audio.getFramesWanted(); };
         emulation.start();
     }
 
@@ -89,34 +145,87 @@ eacp::OwningPointer<Session> createStartingSession(const CommandLine& commandLin
     if (!starting.isValid())
         starting = loadDriver(*commandLine.driver, commandLine.settings);
 
-    return eacp::makeOwned<Session>(*commandLine.driver, std::move(starting.machine));
+    return eacp::makeOwned<Session>(*commandLine.driver,
+                                    std::move(starting.machine));
 }
 } // namespace
 
 // The machine runs on its own thread, one frame per display refresh: each
 // refresh the view hands the emulation thread the controls held now, asks it for
 // a frame and shows the newest one finished. Its sound goes through AudioSync to
-// the default output. Keys beyond the cabinet's (see Controls.h): O opens a ROM
-// set (identified, replacing the running machine), F5 saves the state file, F7
-// loads it, R or Backspace held rewinds, and F2 cycles the screen's look (Off,
-// Clean scanlines, Arcade CRT; kept for this run only, as eacp has no settings
-// store yet).
+// the default output. When the machine's rate is too far from the display's
+// for the audio's resampling to absorb (or --pacing says so), the frames are
+// paced by audio instead: see Pacing.h. The display's rate is measured from
+// the refreshes, and the choice made again once a second. Keys beyond the
+// cabinet's (see Controls.h): O opens a ROM set (identified, replacing the
+// running machine), F5 saves the state file, F7 loads it, R or Backspace held
+// rewinds, and F2 cycles the screen's look (Off, Clean scanlines, Arcade CRT).
+// The look, the controls, the pacing, the ROM picker's folder and the window's
+// placement are kept between runs (EmulatorSettings.h); --crt and --pacing
+// override them for one run without being saved.
 struct EmulatorApp
 {
     EmulatorApp(const CommandLine& commandLine, LoadedMachine& starting)
-        : session(createStartingSession(commandLine, starting))
+        : settingsStore(makeSettingsStore(commandLine.settingsFile))
+        , settings(loadSettings(settingsStore))
+        , session(createStartingSession(commandLine, starting))
     {
-        view.onRefresh = [this] { onRefresh(); };
+        auto runSettings = applyCommandLine(settings, commandLine);
+        requestedPacing = runSettings.pacing;
+
+        view.onRefresh = [this](double time) { onRefresh(time); };
         view.takePicture = [this] { return session->emulation.takePicture(); };
         view.setRotation(session->machine->getInfo().rotation);
-        view.setPreset(commandLine.crt);
+        view.setPreset(runSettings.crt);
 
         overlay.connect(session->emulation.getDebugBridge(), session->audio);
         window.setContentView(overlay);
+        trackWindowPlacement();
+        updatePacing();
     }
 
-    void onRefresh()
+    // The window's placement is saved as the app closes.
+    ~EmulatorApp() { saveSettings(); }
+
+    // Kept up to date as the window moves and resizes, since by the time the
+    // app is destroyed its window may already be gone.
+    void trackWindowPlacement()
     {
+        auto position = window.getPosition();
+        auto size = window.getSize();
+
+        auto& placement = settings.window;
+        placement.isSaved = true;
+        placement.x = position.x;
+        placement.y = position.y;
+        placement.width = static_cast<int>(size.x);
+        placement.height = static_cast<int>(size.y);
+        placement.machine = session->driver.name;
+
+        window.events.onMoved = [this](eacp::Graphics::Point moved)
+        {
+            settings.window.x = moved.x;
+            settings.window.y = moved.y;
+        };
+    }
+
+    void onResized(int width, int height)
+    {
+        settings.window.width = width;
+        settings.window.height = height;
+    }
+
+    void saveSettings()
+    {
+        if (!settingsStore.save(settings))
+            eacp::Console::printError("settings: could not write "
+                                      + settingsStore.getFile().nativeString());
+    }
+
+    void onRefresh(double time)
+    {
+        refreshRate.addRefresh(time);
+
         auto& frame = input.snapshot();
         auto& emulation = session->emulation;
 
@@ -126,7 +235,7 @@ struct EmulatorApp
         if (overlay.wantsKeyboard())
         {
             emulation.setInputs({});
-            emulation.requestFrame();
+            requestFrame();
             return;
         }
 
@@ -143,8 +252,38 @@ struct EmulatorApp
             cyclePreset();
 
         emulation.setRewinding(frame.isDown(Keys::R) || frame.isDown(Keys::Delete));
-        emulation.setInputs(readControls(frame));
-        emulation.requestFrame();
+        emulation.setInputs(controls.read(frame));
+        requestFrame();
+    }
+
+    // Paced by the display, every refreshesPerFrame-th refresh; paced by
+    // audio, every refresh (which then drives only rewinding and the debugger).
+    void requestFrame()
+    {
+        if (++refreshesSinceRequest < pacing.refreshesPerFrame)
+            return;
+
+        refreshesSinceRequest = 0;
+        session->emulation.requestFrame();
+    }
+
+    void updatePacing()
+    {
+        auto machineHz = session->machine->getInfo().frameRate.toHz();
+        auto displayHz = refreshRate.getRate();
+        auto chosen = choosePacing(requestedPacing,
+                                   machineHz,
+                                   displayHz,
+                                   session->audio.getStatus().isRunning);
+
+        if (chosen == pacing && hasReportedPacing)
+            return;
+
+        pacing = chosen;
+        hasReportedPacing = true;
+        session->emulation.setPacedByAudio(pacing.isByAudio);
+        session->audio.setPacedByAudio(pacing.isByAudio);
+        eacp::Console::printError(describe(pacing, machineHz, displayHz));
     }
 
     void cyclePreset()
@@ -152,12 +291,16 @@ struct EmulatorApp
         auto preset = getNextPreset(view.getPreset());
         view.setPreset(preset);
         eacp::Console::print("screen: " + std::string(getName(preset)));
+
+        settings.crt = preset;
+        saveSettings();
     }
 
     void chooseRoms()
     {
         auto options = eacp::Apps::FilePickerOptions {};
         options.title = "Open a ROM set (a zip or an 8K image)";
+        options.initialDirectory = settings.romFolder;
 
         eacp::Apps::chooseFileAsync(options,
                                     [this](const std::optional<std::string>& path)
@@ -171,10 +314,10 @@ struct EmulatorApp
     // fails to load leaves it running.
     void openRoms(const std::string& path)
     {
-        auto settings = MachineSettings {path, {}};
+        auto roms = MachineSettings {path, {}};
         auto error = std::string {};
-        auto* driver = resolveDriver({}, settings, error);
-        auto loaded = driver != nullptr ? loadDriver(*driver, settings)
+        auto* driver = resolveDriver({}, roms, error);
+        auto loaded = driver != nullptr ? loadDriver(*driver, roms)
                                         : LoadedMachine {{}, error};
 
         if (!loaded.isValid())
@@ -187,14 +330,26 @@ struct EmulatorApp
         window.setTitle("Emulate: " + driver->name);
         view.setRotation(info.rotation);
 
+        settings.romFolder = eacp::FilePath::fromNative(path).parentDirectory().str();
+        settings.window.machine = driver->name;
+        saveSettings();
+
         session.reset();
         session = eacp::makeOwned<Session>(*driver, std::move(loaded.machine));
         overlay.connect(session->emulation.getDebugBridge(), session->audio);
+
+        hasReportedPacing = false;
+        updatePacing();
     }
 
-    // Once a second, on the main thread: a line whenever the audio sync's
-    // signals change. Underruns, drops and a ratio held at its limit are what
-    // would switch pacing over to the audio clock.
+    void onSecond()
+    {
+        updatePacing();
+        reportAudio();
+    }
+
+    // A line whenever the audio sync's signals change: underruns, drops and a
+    // ratio held at its limit.
     void reportAudio()
     {
         auto status = session->audio.getStatus();
@@ -213,13 +368,33 @@ struct EmulatorApp
         lastStatus = status;
     }
 
+    eacp::Graphics::WindowOptions makeWindowOptions()
+    {
+        auto options = emulatorWindowOptions(session->driver, settings.window);
+        options.onResize = [this](int width, int height) { onResized(width, height); };
+        return options;
+    }
+
+    // What is saved: the stored settings and the in-app changes to them, never
+    // the command line's overrides.
+    eacp::Settings::Store settingsStore;
+    EmulatorSettings settings;
+    Controls controls {settings.controls};
+
     eacp::OwningPointer<Session> session;
     ScreenView view;
     DebuggerOverlay overlay {view};
-    eacp::Graphics::Window window {emulatorWindowOptions(session->driver)};
+    eacp::Graphics::Window window {makeWindowOptions()};
     eacp::Graphics::GameInput input {window};
     AudioOutput::Status lastStatus;
-    eacp::Threads::Timer statusTimer {[this] { reportAudio(); }, 1};
+
+    PacingMode requestedPacing = PacingMode::automatic;
+    Pacing pacing;
+    bool hasReportedPacing = false;
+    RefreshRateMeter refreshRate;
+    int refreshesSinceRequest = 0;
+
+    eacp::Threads::Timer statusTimer {[this] { onSecond(); }, 1};
 };
 
 // The command line is read and the machine loaded before the loop starts, so

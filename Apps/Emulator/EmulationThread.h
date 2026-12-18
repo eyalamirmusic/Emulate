@@ -25,6 +25,12 @@ namespace Emulate
 // falling ever further behind. Each frame's audio goes to onAudio, on the
 // emulation thread, as soon as the frame is done.
 //
+// Paced by audio (setPacedByAudio), frames run instead whenever
+// getAudioWanted says the audio stream is short of its target fill, so the
+// machine keeps its own rate on the audio clock and the render side shows
+// whichever picture is newest (repeating or skipping some). Requests then only
+// drive what still follows the display: rewinding and the debugger's pause.
+//
 // Everything that touches the machine happens on the emulation thread, between
 // frames: the controls, saving and loading the state file, and rewind (a
 // snapshot every few frames; while rewinding is held, each request steps back
@@ -46,6 +52,10 @@ public:
     // audio; the block is valid only during the call.
     std::function<void(const AudioBlock&)> onAudio = [](const AudioBlock&) {};
 
+    // Set before start(). Called on the emulation thread when paced by audio:
+    // the sample frames the audio stream wants (AudioOutput::getFramesWanted).
+    std::function<int()> getAudioWanted = [] { return 0; };
+
     void start();
     void stop();
 
@@ -61,6 +71,9 @@ public:
     void requestLoad() noexcept;
     void setRewinding(bool shouldRewind) noexcept;
 
+    // Render side. Switches between display pacing (requests) and audio pacing.
+    void setPacedByAudio(bool shouldPaceByAudio) noexcept;
+
     // The debugger's handoff (see DebugBridge): its commands run on this
     // thread before each frame, and while it is paused no frames run. Save,
     // load and rewind wait while the machine is stopped part way into a frame.
@@ -68,6 +81,9 @@ public:
 
 private:
     void run();
+    bool isRunningOnAudio() const noexcept;
+    int getFramesDue(bool wasRequested) const noexcept;
+    void runFrames(int numFrames);
     void runOneFrame();
     void runStep();
     void runStateRequests();
@@ -89,6 +105,7 @@ private:
     std::atomic<bool> saveRequested {false};
     std::atomic<bool> loadRequested {false};
     std::atomic<bool> rewinding {false};
+    std::atomic<bool> pacedByAudio {false};
     std::atomic<bool> running {false};
     eacp::Threads::Thread thread {{.name = "Emulation"}};
 };

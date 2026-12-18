@@ -32,7 +32,21 @@
   - SyncedStream: producer at one rate → device at another, with priming, underrun recovery and push-jitter correction
 - That library depends only on MakeASound's core, knows nothing about emulation, follows MakeASound's conventions, and has its own tests, so it can become a PR once it's proven.
 - Before upstreaming: move to Lib/MakeASound/AudioSync, add allocation tests in MakeASound's suites, and decide whether it should share a ring buffer with eacp's AudioRing.
-- Default pacing: one emulated frame per display refresh, with audio resampled by up to about ±1%. Fall back to pacing by audio when the game's refresh rate is too far from the display's (not built yet; the hook point is documented in Docs/Architecture.md). Variable-refresh displays can show frames at the game's exact rate.
+- Default pacing: one emulated frame per display refresh (or one every 2 to 4 refreshes on a display at that multiple of the game's rate), with audio resampled by up to about ±1%.
+- Pacing by audio (built): when the game's rate is more than 0.5% from the display's (half the resampler's ±1%), the emulation thread runs frames whenever the audio buffer is short of half full, the resampler holds its ratio at exactly 1, and each refresh shows the newest finished frame (dropping or repeating one now and then). The game then runs at its true rate.
+  - The display's rate is measured from the refresh times (eacp doesn't report it), and the choice is made again once a second. `--pacing auto|display|audio` forces it.
+  - Rewinding and the debugger's pause still follow the display's refreshes.
+  - The stream's switch for this (rate control off) is generic and lives in AudioSync; the choice and the frame scheduling are in the Emulator app.
+- Variable-refresh displays can later show frames at the game's exact rate on top of audio pacing.
+
+## Settings (built here, offered to EACP later)
+- Lib/SettingsStore (namespace eacp::Settings) keeps one reflected struct as a JSON file with a version number, using Miro's JSON, the same reflection save states use. It knows nothing about emulation.
+  - A missing, broken or hand-edited file never stops the app: unknown keys and values of the wrong type are skipped, and the rest of the defaults stay.
+  - An older file can be upgraded through a hook before it is read. Saving replaces the file in one step, so a crash mid-save keeps the old one.
+- The Emulator keeps the CRT look, the pacing mode, the control mapping, the window's position and size, and the folder ROMs were last opened from, in Settings.json in its per-user folder (Application Support on macOS, Roaming AppData on Windows, ~/.local/share on Linux). `--settings <file>` uses another file.
+- Changes made in the app (F2, opening ROMs, moving or resizing the window) are saved. `--crt` and `--pacing` apply to that run only and are never saved.
+- The controls are stored by key and button name, ready for a remapping screen; until there is one they are changed by editing the file. Pacing has no in-app switch either.
+- Before upstreaming: decide the namespace and folder with EACP, and whether Linux settings belong in the XDG config folder rather than the data folder.
 
 ## Architecture
 - The emulation core runs on the machine's own clock and never knows about host timing. Each frame it hands over a picture and its audio samples.
@@ -74,17 +88,19 @@
 - Headless runs namcoz80maze on its homebrew program. The build writes the synthetic ROM set to files, and a fixed 240-frame hash matches on all compilers.
 - Debugger: a step from a halted CPU stops at the wake-up, or after a limit (default one frame), on all four CPUs. A breakpoint pauses the scheduler's time slice instead of cutting it short, so runs with breaks are identical to runs without them (tested on a two-CPU machine).
 - The Emulator has been checked on screen on Windows only (test pattern, the 8080 board rotated portrait, all three CRT presets). Metal and Vulkan have only been built.
+- Audio pacing (2026-12-18): 74 suites pass on studio (AppleClang) and linux (gcc), Debug; the new pacing, command line and SyncedStream tests pass on win (MSVC); zero warnings on AppleClang, gcc, clang and MSVC. Not yet seen on screen or heard with a real audio device.
+- Settings store (2026-12-18): the full suite passes on studio (AppleClang, Debug); the store, settings, controls and command line tests pass on linux (gcc and clang) and win (MSVC); zero warnings on all four. Not yet seen in the running app: that the file is written on quitting, that F2 is remembered, and that the window comes back where it was.
 - The debugger overlay was seen working on Windows. Breakpoints, stepping and register edits are covered by unit tests but were not clicked through in the app.
 
 ## Next steps
 - Debugger polish: click through breakpoints and stepping in the app (including the new halted-step behaviour), see it on macOS and Linux, and check NamcoZ80Maze's views.
 - On Windows the Emulator is a GUI app, so its error messages don't show in a plain console. Fixing that needs EACP to attach to the parent console.
-- Audio pacing fallback for games whose refresh rate is far from the display's.
+- Audio pacing: see it on screen with real audio on each platform (a 60.6 Hz Namco board on a 60 Hz display should pick it; a 60 Hz machine on 120 Hz should stay on the display, a frame every 2 refreshes).
+- Settings: run the app on each platform and check the file is written on quitting, F2 is remembered and the window comes back in place. Later, a remapping screen over the stored control map, and an in-app pacing switch.
 - Raster effects in the boards (they draw at frame end), more Z80 boards using the AY/SN chips, a 6502 and a 6809 board.
-- A settings store (EACP has none), so the CRT preset and controls persist.
 - Linux clang Release needs `llvm-ar` on the linux box (`sudo dnf install llvm`).
 
 ## Known gaps in EACP (noted, not being fixed yet)
 - Windows reads gamepads only through XInput, Linux misses some arcade encoders, and Android has no gamepad support.
-- There is no settings class and no control-remapping screen.
+- There is no settings class (Emulate has its own, Lib/SettingsStore, written to move into EACP later) and no control-remapping screen.
 - No CRC32 in eacp-core (Emulate has its own small one in Lib/Drivers/Common).

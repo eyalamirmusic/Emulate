@@ -56,9 +56,9 @@ ScreenView::ScreenView()
     setContinuous(true);
 }
 
-void ScreenView::update(Threads::FrameTime)
+void ScreenView::update(Threads::FrameTime time)
 {
-    onRefresh();
+    onRefresh(time.time);
 
     if (auto* picture = takePicture())
         upload(*picture);

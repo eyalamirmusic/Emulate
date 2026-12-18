@@ -323,6 +323,68 @@ auto tStall = test("SyncedStream/aStalledProducerUnderrunsOnceAndPrimesAgain") =
     check(std::abs(simulation.stream.getRatioAdjust() - 1.002) < 5e-4);
 };
 
+// Rate control off, with the producer pacing itself by the fill (an emulator
+// paced by audio): polled every millisecond, it pushes while the FIFO is below
+// its target. The ratio stays at exactly 1, the device clock 0.4% fast sets
+// how fast the producer runs, and nothing underruns. Turned back on, the
+// controller takes over from no learned drift and follows the clocks.
+auto tPacedByFill =
+    test("SyncedStream/withoutRateControlAProducerPacedByTheFillHoldsIt") = []
+{
+    auto clocks = Clocks {};
+    clocks.consumerSpeed = 1.004;
+
+    auto simulation = Simulation {clocks};
+    auto& stream = simulation.stream;
+    check(stream.isRateControlEnabled());
+
+    stream.setRateControlEnabled(false);
+    stream.reset();
+    check(!stream.isRateControlEnabled());
+
+    constexpr auto seconds = 60;
+    auto pullInterval =
+        clocks.framesPerPull / (clocks.outputRate * clocks.consumerSpeed);
+    auto pushes = 0;
+
+    for (auto ms = 0; ms < seconds * 1000; ++ms)
+    {
+        auto time = ms * 1e-3;
+
+        while (simulation.nextPull <= time)
+        {
+            simulation.now = simulation.nextPull;
+            simulation.nextPull += pullInterval;
+            simulation.pull();
+        }
+
+        simulation.now = time;
+
+        for (; stream.getNumReady() < stream.getTargetFrames(); ++pushes)
+            simulation.push();
+    }
+
+    check(stream.getUnderruns() == 0);
+    check(simulation.refusedPushes == 0);
+
+    for (auto adjust: simulation.adjusts)
+        check(adjust == 1.0f);
+
+    auto produced = pushes * clocks.framesPerPush / (seconds * clocks.inputRate);
+    check(std::abs(produced - clocks.consumerSpeed) < 2e-3);
+
+    auto start = static_cast<int>(simulation.output.size())
+                 - simulation.runningPulls * clocks.framesPerPull;
+    auto running = Span<const float> {simulation.output.data() + start + 64,
+                                      simulation.output.size() - start - 64};
+    check(maxSecondDifference(running) < clickBound(clocks));
+
+    stream.setRateControlEnabled(true);
+    simulation.nextPush = simulation.now;
+    simulation.run(40.0);
+    check(std::abs(stream.getRatioAdjust() - 1.0 / clocks.consumerSpeed) < 5e-4);
+};
+
 auto tOverflow =
     test("SyncedStream/aBurstThatDoesNotFitIsDroppedWholeAndCounted") = []
 {

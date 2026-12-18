@@ -21,6 +21,19 @@ The tree follows eacp's: `Lib`, `Apps`, `Tests`, `Docs` and `CMake`.
   and simple filters with DC removal. It depends only on MakeASound's core,
   knows nothing about emulation and follows MakeASound's conventions, so it
   can be offered to MakeASound as a PR once proven.
+- `Lib/SettingsStore` (target `SettingsStore`, namespace `eacp::Settings`):
+  `Store` keeps one reflected struct (`MIRO_REFLECT`) between runs as a
+  JSON file, `{"version": n, "settings": {...}}`, by default in the app's
+  per-user folder (`FilePath::appSupportDirectory()`). Loading starts from
+  the struct's defaults and takes only the keys the file has with values of
+  the right kind (the file is laid over the defaults' own JSON first, and a
+  list in it replaces the default list whole, read into fresh elements);
+  unknown keys are ignored, and a missing, unreadable or
+  wrongly shaped file leaves the defaults and says so (`LoadResult`). A file
+  of an older version passes through an `upgrade` hook first. Saving writes
+  the whole file atomically (eacp's `writeFileAtomically`). It depends only
+  on eacp-core and Miro and knows nothing about emulation, so it can be
+  offered to eacp, which has no settings class.
 - `Apps/Emulator`: the windowed frontend. An `EmulationThread` runs the
   machine; a `ScreenView` (an eacp `GPUView`) uploads each finished picture
   into a texture at the machine's resolution and draws it fitted to the
@@ -28,12 +41,15 @@ The tree follows eacp's: `Lib`, `Apps`, `Tests`, `Docs` and `CMake`.
   was mounted (the convention of the core's `rotatePicture`, with the window
   sized by `getDisplaySize`); `AudioOutput` plays the machine's sound on
   MakeASound's default output through AudioSync. `Emulator [--machine
-  <name>] [--roms <path>] [--rom-file <name>]... [--games <list.json>]` picks
-  the driver (ROMs alone are identified; with neither it runs the test
-  pattern). `Controls` maps the keyboard and any gamepad (eacp `GameInput`)
-  to the cabinet, the same for every driver: coin 5/C/Back, 1P start
-  1/Return/Start, 2P start 2, the joystick (up, down, left, right) on the
-  arrows/d-pad/left stick, fire Space/Z/Control/South. Beyond
+  <name>] [--roms <path>] [--rom-file <name>]... [--games <list.json>]
+  [--pacing auto|display|audio] [--settings <file>]` picks the driver and
+  what paces its frames (see "Pacing" below) (ROMs alone are identified; with
+  neither it runs the test pattern). `Controls` maps the keyboard and any
+  gamepad (eacp `GameInput`) to the cabinet through a `ControlMap` of
+  bindings (a cabinet `Button`, eacp key names, gamepad buttons, a stick
+  direction), the same for every driver. The default: coin 5/C/Back, 1P
+  start 1/Return/Start, 2P start 2, the joystick (up, down, left, right) on
+  the arrows/d-pad/left stick, fire Space/Z/Control/South. Beyond
   those: O opens a ROM set with eacp's file picker (identified, replacing
   the running machine only once it has loaded), F5 saves the driver's state
   file (`<app support>/States/<driver>.state`), F7 loads it, and R or
@@ -47,8 +63,17 @@ The tree follows eacp's: `Lib`, `Apps`, `Tests`, `Docs` and `CMake`.
   scanlines hold up at any scale), blends four pixels along the row, adds a
   wide glow, a phosphor mask (aperture grille or slot-style shadow mask),
   barrel curvature and a vignette, all in linear light, and follows the
-  monitor's rotation. The look lasts for the run only: eacp has no settings
-  store yet.
+  monitor's rotation. `EmulatorSettings` (with `Controls`, its own target
+  so the tests need no window) is what the app keeps through SettingsStore,
+  in `<app support>/Settings.json` or `--settings`'s file: the CRT look, the
+  pacing mode, the control map, the window's position (and its size, for the
+  machine it was sized for) and the folder the ROM picker last used. In-app
+  changes are saved as they happen (F2, opening ROMs) and the window's
+  placement as the app closes; `--crt` and `--pacing` override the stored
+  values for one run (`applyCommandLine`) and are never saved. A file that
+  cannot be read is copied aside to `Settings.json.bad` and the defaults
+  used. The pacing and the controls have no screen yet and are edited in the
+  file; the app's own keys (O, F2, F5, F7, F12, R) are fixed.
 - `Apps/Headless`: runs any driver (`--machine <name>`, `--list`, `--roms
   <path>`, `--rom-file <name>`, `--games <list.json>`) for N frames with no
   window or audio device and prints the FNV-1a hash of each frame's
@@ -75,7 +100,11 @@ The tree follows eacp's: `Lib`, `Apps`, `Tests`, `Docs` and `CMake`.
   a `SoundDevice`. It is the default machine and the one the smoke tests run.
 - `Tests/<Suite>`: one NanoTest executable per library, registered with
   CTest. `Tests/Apps` covers the test machine and the machine list, with the
-  test machine's frame hashes pinned. Headless adds CTest cases of its own: a
+  test machine's frame hashes pinned, and the Emulator's command line and
+  pacing (choice, refresh-rate measurement, audio demand), and its settings
+  and controls (kept in a temporary folder, the command line's precedence,
+  input fed through eacp's `GameInputQueue`) with no window.
+  `Tests/SettingsStore` covers the store on its own. Headless adds CTest cases of its own: a
   smoke run, and a state file that replays the frames the saving run went on
   to produce, each for the test machine and for `midway8080bw` on the drivers
   suite's homebrew board test ROM, plus that ROM identified with no
@@ -144,23 +173,54 @@ being written, one being read, one in the middle holding the newest; a slow
 reader skips pictures, a fast one sees each once, and slots are reused, so
 nothing allocates after start-up.
 
-Pacing is one emulated frame per display refresh. Once a second the app
-prints a status line to stderr when AudioSync's signals change: underruns,
-dropped frames, the fill level and the ratio adjustment, flagged when it sits
-at its ±1% limit. Those are the triggers for falling back to pacing by audio
-(the game's rate too far from the display's), which is not implemented yet.
-It would hook in at the request: instead of `ScreenView::onRefresh`, the
-emulation thread would request its own frames whenever the stream's fill
-drops below its target (`getNumReady()` against `getTargetFrames()`), with
-the display only taking the newest picture as it does now. Nothing else
-changes. Variable-refresh displays can later show frames at the game's exact
-rate the same way.
-
 Known limits: if the device changes its sample rate or channel count while
 running, `AudioOutput` goes silent rather than re-preparing the stream (that
 needs the emulation thread paused, as replacing the machine does: the app
 destroys the whole `Session` of machine, emulation thread and audio output and
 makes a new one).
+
+## Pacing
+
+Frames are paced one of two ways (`Apps/Emulator/Pacing.h`):
+
+- **By the display** (the default): one emulated frame per refresh, as above,
+  or one every 2 to 4 refreshes on a display at that multiple of the
+  machine's rate (a 60 Hz machine on a 120 Hz display). The audio's rate
+  controller absorbs the small difference between the two rates.
+- **By audio**: when the machine's rate is too far from the display's for
+  that (a 60.6 Hz Namco board or a 57 Hz game on a 60 Hz display, a 50 Hz
+  game, a 144 Hz display). The emulation thread runs frames itself whenever
+  the stream is short of its target fill (`AudioOutput::getFramesWanted`,
+  which is `getTargetFrames() - getNumReady()`): as many as cover the
+  shortfall (`getFramesToRun`, at most 4 per wake-up), then it sleeps about
+  as long as the surplus takes to play (`getAudioWait`, 1 to 20 ms) or until
+  a refresh's request. The machine thus runs at its own rate on the audio
+  clock, and each refresh shows the newest finished picture, repeating or
+  skipping one now and then. The stream's rate control is turned off
+  (`SyncedStream::setRateControlEnabled(false)`), since the producer already
+  holds the fill, so the ratio stays at exactly the nominal one. Refresh
+  requests still come every refresh and drive what follows the display:
+  rewinding (a snapshot per refresh) and a debugger pause or step.
+
+The choice (`choosePacing`) is automatic unless `--pacing display|audio`
+forces it. Display pacing is kept when the machine's rate is within 0.5% of
+the display's divided by 1 to 4, half the ±1% the rate controller may
+apply, which leaves the other half for clock drift and measurement error.
+eacp does not report the display's refresh rate, so the app measures it
+(`RefreshRateMeter`): the refresh times are taken when the main thread gets
+to them and jitter, so it counts whole refresh periods (the intervals'
+median, so a missed refresh counts as two and a stall is left out) over the
+time they took, across the last 360 refreshes. Until 60 have been seen the
+display paces; after that the choice is made again once a second, and
+whenever it changes the app prints a `pacing:` line to stderr. Audio pacing
+needs a playing audio device; without one the display paces. Forced display
+pacing uses the nearest whole number of refreshes per frame.
+
+Once a second the app also prints a status line to stderr when AudioSync's
+signals change: underruns, dropped frames, the fill level and the ratio
+adjustment, flagged when it sits at its ±1% limit (which, paced by the
+display, means the rates are too far apart). Variable-refresh displays could
+later show frames at the machine's exact rate with audio pacing as it is.
 
 ## The web
 
