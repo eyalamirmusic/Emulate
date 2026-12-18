@@ -17,10 +17,12 @@ add_library(Emulate STATIC
         Memory/Ram.cpp
         Sound/AudioBlock.cpp
         Sound/AY8910.cpp
+        Sound/MSM6295.cpp
         Sound/SN76489.cpp
         Sound/SoundDevice.cpp
         Sound/StepAverager.cpp
         Sound/Wavetable.cpp
+        Sound/YM2151.cpp
         Video/GfxDecoder.cpp
         Video/Palette.cpp
         Video/Picture.cpp
@@ -77,4 +79,13 @@ endif ()
 if (TARGET emulate-m6809)
     target_sources(Emulate PRIVATE CPU/M6809Processor.cpp)
     target_link_libraries(Emulate PUBLIC emulate-m6809)
+endif ()
+
+if (EXISTS ${CMAKE_CURRENT_LIST_DIR}/CPU/M68000/CMakeLists.txt)
+    add_subdirectory(CPU/M68000)
+endif ()
+
+if (TARGET emulate-m68000)
+    target_sources(Emulate PRIVATE CPU/M68000Processor.cpp)
+    target_link_libraries(Emulate PUBLIC emulate-m68000)
 endif ()

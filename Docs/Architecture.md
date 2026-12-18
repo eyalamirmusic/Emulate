@@ -85,7 +85,11 @@ The tree follows eacp's: `Lib`, `Apps`, `Tests`, `Docs` and `CMake`.
   `DriverRegistry` (from `Lib/Drivers`): the test-pattern machine registered
   first as a `DriverInfo` with no ROMs, so it stays the default, then every
   built-in registrar (`getBuiltInRegistrars()`), plus any `--games` JSON list
-  (`addMidway8080BWGames`). `resolveDriver` picks the driver (by name; with
+  (`addGameList`: `{"board": "<board>", "games": [...]}`, the board choosing
+  the parser among `getBuiltInGameListFormats()`; no board, or a bare array,
+  is a Midway 8080 list). The Emulator keeps each `--games` list in its
+  settings (`gameLists`) and adds them at every start, so O identifies
+  their sets without the option. `resolveDriver` picks the driver (by name; with
   ROMs only, `identifyBest`, else the generic board the files fit) and
   `loadDriver` loads it through `loadMachine(driver, source, layout)` with
   the apps' Midway layout rules: `--rom-file`s name the chips (one 8K image,

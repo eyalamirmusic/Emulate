@@ -1,9 +1,10 @@
-// The debug interface of the four processor adapters: the register list (and
+// The debug interface of the five processor adapters: the register list (and
 // setting a register through it), the program counter, the flags as letters,
 // the disassembler hook and the address spaces.
 
 #include <Emulate/CPU/I8080Processor.h>
 #include <Emulate/CPU/M6502Processor.h>
+#include <Emulate/CPU/M68000Processor.h>
 #include <Emulate/CPU/M6809Processor.h>
 #include <Emulate/CPU/Z80Processor.h>
 #include <Emulate/Emulate.h>
@@ -61,6 +62,7 @@ auto tI8080 = test("ProcessorDebug/i8080ListsAndSetsRegisters") = []
     check(cpu.getFlagsText() == "SZ-.-.-C", cpu.getFlagsText());
 
     check(cpu.getDisassembler() == &Emulate::disassembleI8080);
+    check(cpu.getInstructionAlignment() == 1);
     check(cpu.getAddressSpaces().size() == 2);
     check(cpu.getAddressSpaces()[0] == &spaces.program);
 };
@@ -111,6 +113,36 @@ auto tM6809 = test("ProcessorDebug/m6809ListsAndSetsRegisters") = []
     cpu.getRegisters().cc = 0x50;
     check(cpu.getFlagsText() == ".F.I....", cpu.getFlagsText());
     check(cpu.getDisassembler() == &Emulate::disassembleM6809);
+};
+
+auto tM68000 = test("ProcessorDebug/m68000ListsAndSetsRegisters") = []
+{
+    auto program = AddressSpace {"program", 24};
+    auto cpu = Emulate::M68000Processor {"cpu", Clock::fromHz(8'000'000), program};
+
+    check(cpu.getDebugRegisters().size() == 20);
+    check(cpu.setDebugRegister(indexOf(cpu, "D3"), 0xDEADBEEF));
+    check(cpu.getRegisters().d[3] == 0xDEADBEEF);
+    check(cpu.setDebugRegister(indexOf(cpu, "PC"), 0x12345678));
+    check(cpu.getProgramCounter() == 0x345678);
+
+    // In supervisor mode A7 is SSP; leaving it through SR swaps them.
+    check(cpu.setDebugRegister(indexOf(cpu, "A7"), 0xFF8000));
+    check(cpu.setDebugRegister(indexOf(cpu, "USP"), 0xFF4000));
+    check(valueOf(cpu, "SSP") == 0xFF8000);
+    check(cpu.setDebugRegister(indexOf(cpu, "SR"), 0x0000));
+    check(valueOf(cpu, "A7") == 0xFF4000);
+    check(valueOf(cpu, "SSP") == 0xFF8000);
+
+    cpu.getRegisters().setSR(0xA715);
+    check(cpu.getFlagsText() == "TS7X.Z.C", cpu.getFlagsText());
+    cpu.getRegisters().setSR(0x2300);
+    check(cpu.getFlagsText() == ".S3.....", cpu.getFlagsText());
+
+    check(cpu.getDisassembler() == &Emulate::disassembleM68000);
+    check(cpu.getInstructionAlignment() == 2);
+    check(cpu.getAddressSpaces().size() == 1);
+    check(cpu.getAddressSpaces()[0] == &program);
 };
 } // namespace
 } // namespace ProcessorDebugTests

@@ -8,8 +8,6 @@ namespace Emulate::DisassemblerText
 {
 namespace
 {
-constexpr std::uint32_t addressMask = 0xFFFF;
-
 std::string intelHex(std::uint32_t value, int digits)
 {
     auto text = digits == 2 ? eacp::Strings::format("{:02X}h", value)
@@ -22,8 +20,11 @@ std::string intelHex(std::uint32_t value, int digits)
 }
 } // namespace
 
-ByteReader::ByteReader(const PeekFunction& peekToUse, std::uint32_t addressToUse)
+ByteReader::ByteReader(const PeekFunction& peekToUse,
+                       std::uint32_t addressToUse,
+                       std::uint32_t addressMaskToUse)
     : peek(peekToUse)
+    , addressMask(addressMaskToUse)
     , address(addressToUse & addressMask)
 {
     instruction.length = 0;

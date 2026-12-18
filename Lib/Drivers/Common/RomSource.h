@@ -27,6 +27,7 @@ class RomSource
 {
 public:
     // A path ending in .zip is read as an archive, anything else as a folder.
+    // An archive holding nothing but one .zip is read as that inner archive.
     explicit RomSource(const eacp::FilePath& folderOrZip);
 
     bool isValid() const;

@@ -1,5 +1,6 @@
 #include "DebuggerView.h"
 
+#include "DebugAddresses.h"
 #include "DebugBridge.h"
 
 #include <eacp/Core/Utils/Format.h>
@@ -11,9 +12,12 @@ namespace Emulate
 {
 namespace
 {
-constexpr int listingLines = 40;
-constexpr int linesBeforePc = 6;
 constexpr int bytesPerRow = 16;
+constexpr std::uint32_t memoryPageBytes = DebugSnapshot::maxBytes;
+
+// Rows either side of those on screen that the memory view asks the bridge to
+// copy, so scrolling rarely reaches rows not in the snapshot yet.
+constexpr int memoryMarginRows = 64;
 constexpr float windowAlpha = 0.92f;
 
 // A monospaced font, so hex columns line up. A path that is not there falls
@@ -72,14 +76,42 @@ const char* hexFormat(int digits)
             return "%02X";
         case 4:
             return "%04X";
-        default:
+        case 6:
             return "%06X";
+        default:
+            return "%08X";
     }
 }
 
-std::uint32_t addressMaskOf(const DebugSnapshot::Space& space)
+// The width a go-to box needs for an address of that many digits.
+float addressBoxWidth(int digits)
 {
-    return space.bytes.empty() ? 0 : static_cast<std::uint32_t>(space.bytes.size() - 1);
+    return 24.0f + 9.0f * static_cast<float>(digits);
+}
+
+// A go-to box: shows the current address as its hint, and takes a typed one
+// (see DebugAddresses::parse) on Enter. A rejected entry stays to be fixed.
+std::optional<std::uint32_t> inputGoto(const char* label,
+                                       std::array<char, 16>& text,
+                                       std::uint32_t current,
+                                       int addressBits)
+{
+    auto hint = DebugAddresses::format(current, addressBits);
+    ImGui::SetNextItemWidth(addressBoxWidth(DebugAddresses::digitsFor(addressBits)));
+
+    if (!ImGui::InputTextWithHint(label,
+                                  hint.c_str(),
+                                  text.data(),
+                                  text.size(),
+                                  ImGuiInputTextFlags_EnterReturnsTrue))
+        return std::nullopt;
+
+    auto address = DebugAddresses::parse(text.data(), addressBits);
+
+    if (address)
+        text[0] = '\0';
+
+    return address;
 }
 
 bool inputHex(const char* label, std::uint32_t& value, int digits, float width)
@@ -122,6 +154,8 @@ void DebuggerView::connect(DebugBridge& bridgeToUse, const AudioOutput& audioToU
     selectedSpace = 0;
     hasCursor = false;
     followPc = true;
+    memoryPage = 0;
+    viewed = {};
 }
 
 void DebuggerView::draw()
@@ -136,6 +170,8 @@ void DebuggerView::draw()
     drawMemoryWindow();
     drawGraphicsWindow();
     drawAudioWindow();
+
+    bridge->setViewedAddresses(viewed);
 }
 
 void DebuggerView::drawCpuWindow()
@@ -191,7 +227,21 @@ void DebuggerView::drawControls(const DebugSnapshot::Cpu& cpu)
         status = "paused";
 
         if (snapshot->stoppedCpu >= 0)
-            status = eacp::Strings::format("stopped at {:04X}", snapshot->stoppedAddress);
+        {
+            auto bits = 16;
+            auto& cpus = snapshot->cpus;
+
+            if (snapshot->stoppedCpu < cpus.size())
+            {
+                auto space = cpus[snapshot->stoppedCpu].programSpace;
+
+                if (space >= 0 && space < snapshot->spaces.size())
+                    bits = snapshot->spaces[space].addressBits;
+            }
+
+            status = "stopped at "
+                     + DebugAddresses::format(snapshot->stoppedAddress, bits);
+        }
         else if (snapshot->midFrame)
             status = "paused mid-frame";
     }
@@ -282,41 +332,10 @@ void DebuggerView::drawRegisters(const DebugSnapshot::Cpu& cpu)
         ImGui::Text("Flags  %s", cpu.flags.c_str());
 }
 
-// Decoding can only run forwards, so lines before the PC come from trying
-// start points before it, furthest first, until one lands on it exactly.
-std::uint32_t DebuggerView::findListingStart(const DebugSnapshot::Cpu& cpu,
-                                             std::uint32_t address) const
-{
-    auto& space = snapshot->spaces[cpu.programSpace];
-    auto peek = peekInto(space);
-    auto mask = addressMaskOf(space);
-
-    for (auto back = linesBeforePc * 4; back > 0; --back)
-    {
-        if (static_cast<std::uint32_t>(back) > address)
-            continue;
-
-        auto start = address - static_cast<std::uint32_t>(back);
-        auto at = start;
-        auto lines = 0;
-
-        while (at < address && lines <= linesBeforePc)
-        {
-            at = (at + static_cast<std::uint32_t>(cpu.disassembler(peek, at).length))
-                 & mask;
-            ++lines;
-        }
-
-        if (at == address && lines <= linesBeforePc)
-            return start;
-    }
-
-    return address;
-}
-
 void DebuggerView::drawDisassembly(const DebugSnapshot::Cpu& cpu)
 {
     ImGui::SeparatorText("Disassembly");
+    viewed.listingCpu = -1;
 
     if (cpu.disassembler == nullptr || cpu.programSpace < 0
         || cpu.programSpace >= snapshot->spaces.size())
@@ -326,22 +345,28 @@ void DebuggerView::drawDisassembly(const DebugSnapshot::Cpu& cpu)
     }
 
     auto& space = snapshot->spaces[cpu.programSpace];
-    auto mask = addressMaskOf(space);
+    auto mask = space.addressMask;
+    auto bits = space.addressBits;
     auto peek = peekInto(space);
 
     ImGui::Checkbox("Follow PC", &followPc);
     ImGui::SameLine();
 
-    auto address = followPc ? cpu.pc : listingAddress;
+    auto current = followPc ? cpu.pc : listingAddress;
 
-    if (inputHex("Go to", address, 4, 60.0f))
+    if (auto address = inputGoto("Go to", listingGotoText, current, bits))
     {
         followPc = false;
-        listingAddress = address & mask;
+        listingAddress = *address & mask;
     }
 
     if (followPc)
         listingAddress = cpu.pc;
+    else
+    {
+        viewed.listingCpu = selectedCpu;
+        viewed.listingAddress = listingAddress;
+    }
 
     ImGui::TextDisabled("click the gutter for a breakpoint, a line for the cursor");
 
@@ -351,11 +376,12 @@ void DebuggerView::drawDisassembly(const DebugSnapshot::Cpu& cpu)
         return;
     }
 
-    auto at = findListingStart(cpu, listingAddress & mask);
+    auto at = DebugAddresses::findListingStart(
+        cpu.disassembler, peek, listingAddress, mask, cpu.instructionAlignment);
     auto lineHeight = ImGui::GetTextLineHeight();
     auto* drawList = ImGui::GetWindowDrawList();
 
-    for (auto line = 0; line < listingLines; ++line)
+    for (auto line = 0; line < DebugAddresses::listingLines; ++line)
     {
         auto instruction = cpu.disassembler(peek, at);
         auto hasBreakpoint = cpu.breakpoints.contains(at);
@@ -382,11 +408,11 @@ void DebuggerView::drawDisassembly(const DebugSnapshot::Cpu& cpu)
         for (auto i = 0; i < instruction.length && i < Instruction::maxLength; ++i)
             bytes += eacp::Strings::format("{:02X} ", instruction.bytes[static_cast<std::size_t>(i)]);
 
-        auto text = eacp::Strings::format("{}{:04X}  {:<15}{}",
-                           isPc ? "> " : "  ",
-                           at,
-                           bytes,
-                           instruction.text);
+        auto text = eacp::Strings::format("{}{}  {:<15}{}",
+                                          isPc ? "> " : "  ",
+                                          DebugAddresses::format(at, bits),
+                                          bytes,
+                                          instruction.text);
 
         if (isPc)
             ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 220, 90, 255));
@@ -446,19 +472,49 @@ void DebuggerView::drawMemoryWindow()
     }
 
     auto& space = spaces[selectedSpace];
-    auto mask = addressMaskOf(space);
+    auto mask = space.addressMask;
+    auto bits = space.addressBits;
+    auto digits = DebugAddresses::digitsFor(bits);
+    auto spaceBytes = std::uint64_t {mask} + 1;
+
+    memoryPage &= mask & ~(memoryPageBytes - 1);
 
     ImGui::SameLine();
 
-    if (inputHex("Go to##memory", gotoAddress, 4, 60.0f))
+    if (auto address = inputGoto("Go to##memory", memoryGotoText, gotoAddress, bits))
     {
-        gotoAddress &= mask;
+        gotoAddress = *address & mask;
+        memoryPage = gotoAddress & ~(memoryPageBytes - 1);
         scrollToGoto = true;
+    }
+
+    // A space bigger than a page shows one page at a time.
+    if (spaceBytes > memoryPageBytes)
+    {
+        auto lastPage = static_cast<std::uint32_t>(spaceBytes - memoryPageBytes);
+
+        ImGui::BeginDisabled(memoryPage == 0);
+
+        if (ImGui::ArrowButton("previous page", ImGuiDir_Left))
+            memoryPage -= memoryPageBytes;
+
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(memoryPage == lastPage);
+
+        if (ImGui::ArrowButton("next page", ImGuiDir_Right))
+            memoryPage += memoryPageBytes;
+
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::Text("page %s-%s",
+                    DebugAddresses::format(memoryPage, bits).c_str(),
+                    DebugAddresses::format(memoryPage + memoryPageBytes - 1, bits).c_str());
     }
 
     // The byte editor: writes go through poke(), which changes RAM and
     // leaves ROM and I/O alone.
-    inputHex("Address", editAddress, 4, 60.0f);
+    inputHex("Address", editAddress, digits, addressBoxWidth(digits));
     ImGui::SameLine();
     inputHex("Value", editValue, 2, 40.0f);
     ImGui::SameLine();
@@ -473,49 +529,67 @@ void DebuggerView::drawMemoryWindow()
         return;
     }
 
-    auto rows = (space.bytes.size() + bytesPerRow - 1) / bytesPerRow;
+    auto pageBytes = std::min<std::uint64_t>(spaceBytes - memoryPage, memoryPageBytes);
+    auto rows = static_cast<int>((pageBytes + bytesPerRow - 1) / bytesPerRow);
     auto lineHeight = ImGui::GetTextLineHeightWithSpacing();
 
     if (scrollToGoto)
     {
-        ImGui::SetScrollY(static_cast<float>(gotoAddress / bytesPerRow) * lineHeight);
+        auto row = (gotoAddress - memoryPage) / bytesPerRow;
+        ImGui::SetScrollY(static_cast<float>(row) * lineHeight);
         scrollToGoto = false;
     }
 
     auto charWidth = ImGui::CalcTextSize("0").x;
     auto clipper = ImGuiListClipper {};
+    auto firstShown = rows;
+    auto lastShown = 0;
     clipper.Begin(rows, lineHeight);
 
     while (clipper.Step())
     {
+        firstShown = std::min(firstShown, clipper.DisplayStart);
+        lastShown = std::max(lastShown, clipper.DisplayEnd);
+
         for (auto row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
         {
-            auto base = row * bytesPerRow;
+            auto base = memoryPage + static_cast<std::uint32_t>(row * bytesPerRow);
             auto ascii = std::string {};
 
-            ImGui::Text("%04X:", base);
+            ImGui::Text("%s:", DebugAddresses::format(base, bits).c_str());
 
             for (auto column = 0; column < bytesPerRow; ++column)
             {
-                auto address = base + column;
+                auto offset = static_cast<std::uint64_t>(row * bytesPerRow + column);
 
-                if (address >= space.bytes.size())
+                if (offset >= pageBytes)
                     break;
 
-                auto value = space.bytes[address];
-                ascii += value >= 0x20 && value < 0x7F ? static_cast<char>(value) : '.';
+                auto address = memoryPage + static_cast<std::uint32_t>(offset);
+                auto byte = space.find(address);
 
                 ImGui::SameLine(0.0f, column == 8 ? charWidth * 1.5f : charWidth * 0.5f);
 
+                // Not in the snapshot yet: just scrolled to, copied next.
+                if (!byte)
+                {
+                    ascii += ' ';
+                    ImGui::TextDisabled("--");
+                    continue;
+                }
+
+                auto value = *byte;
+                ascii += value >= 0x20 && value < 0x7F ? static_cast<char>(value) : '.';
+
                 auto label = eacp::Strings::format("{:02X}##{}", value, address);
-                auto isEdited = static_cast<std::uint32_t>(address) == editAddress;
+                auto isEdited = address == editAddress;
 
                 if (ImGui::Selectable(label.c_str(),
                                       isEdited,
                                       ImGuiSelectableFlags_None,
                                       {charWidth * 2.0f, 0.0f}))
                 {
-                    editAddress = static_cast<std::uint32_t>(address);
+                    editAddress = address;
                     editValue = value;
                 }
             }
@@ -524,6 +598,14 @@ void DebuggerView::drawMemoryWindow()
             ImGui::TextUnformatted(ascii.c_str());
         }
     }
+
+    firstShown = std::max(0, firstShown - memoryMarginRows);
+    lastShown = std::min(rows, lastShown + memoryMarginRows);
+
+    viewed.memorySpace = selectedSpace;
+    viewed.memoryStart = memoryPage + static_cast<std::uint32_t>(firstShown * bytesPerRow);
+    viewed.memoryLength =
+        static_cast<std::uint32_t>(std::max(0, lastShown - firstShown) * bytesPerRow);
 
     ImGui::EndChild();
     ImGui::End();

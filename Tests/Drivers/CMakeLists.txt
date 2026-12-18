@@ -76,6 +76,7 @@ nano_add_executable(DriversTests
             RegistryTests.cpp
             RomLoaderTests.cpp
             SamplePlayerTests.cpp
+            Technos68k/Technos68kTests.cpp
         TARGETS EmulateDrivers)
 
 add_dependencies(DriversTests DriversTestRoms)

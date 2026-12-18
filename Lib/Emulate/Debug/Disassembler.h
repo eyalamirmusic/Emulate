@@ -16,7 +16,8 @@ using PeekFunction = std::function<std::uint8_t(std::uint32_t address)>;
 // how many bytes it takes, and those bytes.
 struct Instruction
 {
-    static constexpr int maxLength = 8;
+    // The 68000's longest: MOVE.L with absolute long source and destination.
+    static constexpr int maxLength = 10;
 
     std::string text;
     int length = 1;
@@ -41,5 +42,11 @@ Instruction disassembleM6502(const PeekFunction& peek, std::uint32_t address);
 // Motorola mnemonics (LDA #$12, LDD <$40, LDX [$1234]), including the 10 and
 // 11 prefixed pages and every indexed addressing form.
 Instruction disassembleM6809(const PeekFunction& peek, std::uint32_t address);
+
+// Motorola mnemonics with size suffixes (MOVE.L $10(A0,D1.W),-(A7)), every
+// addressing mode, MOVEM register lists (D0-D3/A0/A6), and PC-relative
+// operands and branches shown as the address they reach. Addresses wrap at
+// 24 bits. A word that starts no instruction is DC.W, two bytes.
+Instruction disassembleM68000(const PeekFunction& peek, std::uint32_t address);
 
 } // namespace Emulate

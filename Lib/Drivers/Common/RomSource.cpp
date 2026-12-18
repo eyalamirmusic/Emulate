@@ -20,13 +20,41 @@ bool isNamed(std::string_view candidate, std::string_view name)
 {
     return baseNameOf(candidate) == baseNameOf(name);
 }
+
+// A download often wraps the ROM set in a second zip. When an archive holds
+// nothing but one .zip, that inner archive is the set. One level only.
+std::optional<Bytes> innerZipOf(const eacp::Zip::Reader& zip)
+{
+    auto inner = std::optional<std::string> {};
+
+    for (auto& entry: zip.entries())
+    {
+        if (entry.isDirectory)
+            continue;
+
+        if (inner || !baseNameOf(entry.name).ends_with(".zip"))
+            return std::nullopt;
+
+        inner = entry.name;
+    }
+
+    return inner ? zip.read(*inner) : std::nullopt;
+}
 } // namespace
 
 RomSource::RomSource(const eacp::FilePath& folderOrZip)
     : path(folderOrZip)
 {
-    if (path.hasExtension("zip"))
-        zip.emplace(path);
+    if (!path.hasExtension("zip"))
+        return;
+
+    zip.emplace(path);
+
+    if (!zip->isValid())
+        return;
+
+    if (auto inner = innerZipOf(*zip))
+        zip.emplace(std::move(*inner));
 }
 
 bool RomSource::isValid() const

@@ -7,6 +7,8 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/Files.h>
+
 #include <algorithm>
 #include <cstdint>
 
@@ -145,5 +147,67 @@ auto tRomFiles = test("MachineList/romFilesNeedOneOrFour") = []
     auto created = Emulate::createMachine("midway8080bw", settings);
     check(!created.isValid());
     check(!created.error.empty());
+};
+
+// A folder under the temp directory, removed with everything in it.
+struct ScratchFolder
+{
+    explicit ScratchFolder(std::string_view name)
+        : path(eacp::Files::nonexistentChild(
+              eacp::FilePath::tempDirectory(), name, ""))
+    {
+        eacp::Files::createDirectories(path);
+    }
+
+    ~ScratchFolder() { eacp::Files::removeAll(path); }
+
+    ScratchFolder(const ScratchFolder&) = delete;
+    ScratchFolder& operator=(const ScratchFolder&) = delete;
+
+    eacp::FilePath path;
+};
+
+void writeChip(const eacp::FilePath& path)
+{
+    eacp::Files::writeFile(path, std::string(2048, '\0'));
+}
+
+auto tUnknown = test("MachineList/unknownSetNamesNoDriver") = []
+{
+    auto scratch = ScratchFolder {"EmulateUnknownSet"};
+    auto set = scratch.path / "wrestling";
+    eacp::Files::createDirectories(set);
+    writeChip(set / "unknown.bin");
+
+    auto error = std::string {};
+    auto settings = Emulate::MachineSettings {set.str(), {}};
+    check(Emulate::resolveDriver({}, settings, error) == nullptr);
+    check(error == "No supported driver recognises the ROM set wrestling");
+    check(Emulate::createMachine({}, settings).error == error);
+};
+
+auto tSetNamed = test("MachineList/setNamedChipsFallBackToTheGenericBoard") = []
+{
+    auto scratch = ScratchFolder {"EmulateSetNamed"};
+    auto set = scratch.path / "mygame";
+    eacp::Files::createDirectories(set);
+    writeChip(set / "mygame.h");
+
+    auto error = std::string {};
+    auto settings = Emulate::MachineSettings {set.str(), {}};
+    auto* driver = Emulate::resolveDriver({}, settings, error);
+    check(driver != nullptr);
+    check(error.empty());
+
+    if (driver != nullptr)
+        check(driver->name == "midway8080bw");
+};
+
+auto tMissing = test("MachineList/missingSetCannotBeOpened") = []
+{
+    auto error = std::string {};
+    auto settings = Emulate::MachineSettings {"no/such/folder.zip", {}};
+    check(Emulate::resolveDriver({}, settings, error) == nullptr);
+    check(error == "Can't open ROMs at no/such/folder.zip");
 };
 } // namespace TestMachineTests

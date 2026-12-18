@@ -56,6 +56,27 @@ void forEachCopy(AddressRange range, Function&& function)
     } while (bits != 0);
 }
 
+[[maybe_unused]] bool isWholeWords(AddressRange range) noexcept
+{
+    return (range.start & 1) == 0 && (range.end & 1) == 1;
+}
+
+std::uint16_t wordOf(std::uint8_t high, std::uint8_t low) noexcept
+{
+    return static_cast<std::uint16_t>((high << 8) | low);
+}
+
+// The byte lane an address drives on a 16-bit big-endian bus.
+std::uint16_t laneOf(std::uint32_t address) noexcept
+{
+    return (address & 1) == 0 ? ByteLanes::upper : ByteLanes::lower;
+}
+
+std::uint8_t byteInLane(std::uint16_t word, std::uint32_t address) noexcept
+{
+    return static_cast<std::uint8_t>((address & 1) == 0 ? word >> 8 : word);
+}
+
 template <typename Target>
 std::uint32_t offsetOf(const Target& target, std::uint32_t address) noexcept
 {
@@ -168,6 +189,36 @@ void AddressSpace::mapReadWrite(AddressRange range,
 {
     mapRead(range, std::move(read));
     mapWrite(range, std::move(write));
+}
+
+void AddressSpace::mapRead16(AddressRange range, Read16Handler handler)
+{
+    assert(isWholeWords(range));
+
+    auto target = Target<const std::uint8_t> {};
+    target.kind = TargetKind::wordHandler;
+    target.handler = read16Handlers.size();
+    read16Handlers.add(std::move(handler));
+    map(reads, range, target);
+}
+
+void AddressSpace::mapWrite16(AddressRange range, Write16Handler handler)
+{
+    assert(isWholeWords(range));
+
+    auto target = Target<std::uint8_t> {};
+    target.kind = TargetKind::wordHandler;
+    target.handler = write16Handlers.size();
+    write16Handlers.add(std::move(handler));
+    map(writes, range, target);
+}
+
+void AddressSpace::mapReadWrite16(AddressRange range,
+                                  Read16Handler read,
+                                  Write16Handler write)
+{
+    mapRead16(range, std::move(read));
+    mapWrite16(range, std::move(write));
 }
 
 void AddressSpace::ignoreWrites(AddressRange range)
@@ -335,12 +386,48 @@ std::uint8_t AddressSpace::readSlow(std::uint32_t address)
         case TargetKind::handler:
             return readHandlers[target.handler](offset);
 
+        case TargetKind::wordHandler:
+            return byteInLane(read16Handlers[target.handler](offset & ~1u),
+                              offset);
+
         case TargetKind::unmapped:
         case TargetKind::ignored:
             break;
     }
 
     return unmappedRead(address);
+}
+
+std::uint16_t AddressSpace::read16Slow(std::uint32_t address)
+{
+    if ((address & 1) == 0)
+    {
+        auto& target = targetAt(reads, address);
+
+        if (target.kind == TargetKind::wordHandler)
+            return read16Handlers[target.handler](offsetOf(target, address));
+    }
+
+    auto high = read(address);
+    return wordOf(high, read(address + 1));
+}
+
+void AddressSpace::write16Slow(std::uint32_t address, std::uint16_t value)
+{
+    if ((address & 1) == 0)
+    {
+        auto& target = targetAt(writes, address);
+
+        if (target.kind == TargetKind::wordHandler)
+        {
+            write16Handlers[target.handler](
+                offsetOf(target, address), value, ByteLanes::both);
+            return;
+        }
+    }
+
+    write(address, static_cast<std::uint8_t>(value >> 8));
+    write(address + 1, static_cast<std::uint8_t>(value));
 }
 
 void AddressSpace::mapPeek(AddressRange range, ReadHandler handler)
@@ -370,6 +457,7 @@ std::uint8_t AddressSpace::peek(std::uint32_t address) const
             break;
 
         case TargetKind::handler:
+        case TargetKind::wordHandler:
             for (auto i = peekHandlers.size() - 1; i >= 0; --i)
             {
                 auto& peekHandler = peekHandlers[i];
@@ -387,6 +475,12 @@ std::uint8_t AddressSpace::peek(std::uint32_t address) const
     }
 
     return unmappedValue;
+}
+
+std::uint16_t AddressSpace::peek16(std::uint32_t address) const
+{
+    auto high = peek(address);
+    return wordOf(high, peek(address + 1));
 }
 
 bool AddressSpace::poke(std::uint32_t address, std::uint8_t value)
@@ -411,6 +505,7 @@ bool AddressSpace::poke(std::uint32_t address, std::uint8_t value)
             break;
 
         case TargetKind::handler:
+        case TargetKind::wordHandler:
         case TargetKind::ignored:
         case TargetKind::unmapped:
             break;
@@ -440,6 +535,11 @@ void AddressSpace::writeSlow(std::uint32_t address, std::uint8_t value)
 
         case TargetKind::handler:
             writeHandlers[target.handler](offset, value);
+            return;
+
+        case TargetKind::wordHandler:
+            write16Handlers[target.handler](
+                offset & ~1u, wordOf(value, value), laneOf(offset));
             return;
 
         case TargetKind::ignored:

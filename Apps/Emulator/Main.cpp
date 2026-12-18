@@ -8,6 +8,7 @@
 
 #include <MachineList.h>
 
+#include <eacp/Core/App/Alert.h>
 #include <eacp/Core/App/App.h>
 #include <eacp/Core/Threads/Timer.h>
 #include <eacp/Core/Utils/Console.h>
@@ -20,6 +21,7 @@
 
 #include <functional>
 #include <optional>
+#include <utility>
 
 namespace
 {
@@ -110,6 +112,20 @@ EmulatorSettings loadSettings(eacp::Settings::Store& store)
     return settings;
 }
 
+// The stored game lists, added once per process (an app made again by
+// Apps::restart finds them added), saying on stderr which could not be.
+void addStoredGameListsOnce(const EmulatorSettings& settings,
+                            const CommandLine& commandLine)
+{
+    static auto isAdded = false;
+
+    if (std::exchange(isAdded, true))
+        return;
+
+    for (auto& error: addStoredGameLists(settings, commandLine))
+        eacp::Console::printError("game lists: " + error);
+}
+
 eacp::FilePath getStateFile(const DriverInfo& driver)
 {
     return eacp::FilePath::appSupportDirectory() / "States"
@@ -161,15 +177,18 @@ eacp::OwningPointer<Session> createStartingSession(const CommandLine& commandLin
 // running machine), F5 saves the state file, F7 loads it, R or Backspace held
 // rewinds, and F2 cycles the screen's look (Off, Clean scanlines, Arcade CRT).
 // The look, the controls, the pacing, the ROM picker's folder and the window's
-// placement are kept between runs (EmulatorSettings.h); --crt and --pacing
+// placement are kept between runs (EmulatorSettings.h), and so is a --games
+// list, which later runs add for O without the option; --crt and --pacing
 // override them for one run without being saved.
 struct EmulatorApp
 {
     EmulatorApp(const CommandLine& commandLine, LoadedMachine& starting)
         : settingsStore(makeSettingsStore(commandLine.settingsFile))
-        , settings(loadSettings(settingsStore))
+        , settings(rememberGameList(loadSettings(settingsStore), commandLine))
         , session(createStartingSession(commandLine, starting))
     {
+        addStoredGameListsOnce(settings, commandLine);
+
         auto runSettings = applyCommandLine(settings, commandLine);
         requestedPacing = runSettings.pacing;
 
@@ -310,6 +329,19 @@ struct EmulatorApp
                                     });
     }
 
+    // On the console and in an alert over the window; the running machine
+    // carries on behind it.
+    static void showOpenError(const std::string& path, const std::string& error)
+    {
+        eacp::Console::printError(error);
+
+        auto alert = eacp::Apps::AlertOptions {};
+        alert.title = "Can't open " + eacp::FilePath::fromNative(path).fileName();
+        alert.message = error;
+        alert.icon = eacp::Apps::AlertIcon::error;
+        eacp::Apps::showAlert(alert);
+    }
+
     // The new machine is loaded while the old one still runs, so a set that
     // fails to load leaves it running.
     void openRoms(const std::string& path)
@@ -322,7 +354,7 @@ struct EmulatorApp
 
         if (!loaded.isValid())
         {
-            eacp::Console::printError(loaded.error);
+            showOpenError(path, loaded.error);
             return;
         }
 

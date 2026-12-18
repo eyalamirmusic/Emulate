@@ -18,6 +18,14 @@ if (TARGET EmulatorCommandLine)
             TARGETS EmulatorCommandLine)
 endif ()
 
+# Its debugger's snapshots and addresses, on an 8080 and a 68000, without the
+# debugger's windows.
+if (TARGET EmulatorDebugBridge AND TARGET emulate-i8080 AND TARGET emulate-m68000)
+    nano_add_executable(EmulatorDebuggerTests
+            SOURCES EmulatorDebuggerTests.cpp
+            TARGETS EmulatorDebugBridge)
+endif ()
+
 # Its settings and controls: kept in a temporary folder, read from fed input.
 if (TARGET EmulatorSettings)
     nano_add_executable(EmulatorSettingsTests

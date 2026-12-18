@@ -66,9 +66,6 @@ private:
     void drawImage(const DebugSnapshot::Image& image, ImageTexture& slot, int scale);
     void drawAudioWindow();
 
-    std::uint32_t findListingStart(const DebugSnapshot::Cpu& cpu,
-                                   std::uint32_t address) const;
-
     DebugBridge* bridge = nullptr;
     const AudioOutput* audio = nullptr;
     const DebugSnapshot* snapshot = nullptr;
@@ -79,12 +76,21 @@ private:
     std::uint32_t listingAddress = 0;
     std::uint32_t cursorAddress = 0;
     bool hasCursor = false;
+    std::array<char, 16> listingGotoText {};
 
     int selectedSpace = 0;
     std::uint32_t editAddress = 0;
     std::uint32_t editValue = 0;
     std::uint32_t gotoAddress = 0;
     bool scrollToGoto = false;
+    std::array<char, 16> memoryGotoText {};
+
+    // The memory view shows a space a page at a time, so a 16 MB space does
+    // not make a million rows; a 64 KB one is one page, from 0.
+    std::uint32_t memoryPage = 0;
+
+    // Sent to the bridge after each draw.
+    DebugViewedAddresses viewed;
 
     eacp::Vector<ImageTexture> gfxTextures;
     eacp::Vector<ImageTexture> tilemapTextures;

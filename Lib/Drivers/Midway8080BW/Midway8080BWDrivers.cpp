@@ -66,15 +66,30 @@ void addMidway8080BWDrivers(DriverRegistry& registry)
 
 std::string addMidway8080BWGames(DriverRegistry& registry, std::string_view json)
 {
-    auto games = eacp::Vector<Midway8080BWGame> {};
+    auto parsed = Miro::JSON {};
 
     try
     {
-        auto parsed = Miro::Json::parse(json);
+        parsed = Miro::Json::parse(json);
+    }
+    catch (const std::exception& error)
+    {
+        return eacp::Strings::format("Bad game list: {}", error.what());
+    }
 
-        if (!parsed.isArray())
-            return "Expected a JSON array of games";
+    return addParsedMidway8080BWGames(registry, parsed);
+}
 
+std::string addParsedMidway8080BWGames(DriverRegistry& registry,
+                                       const Miro::JSON& parsed)
+{
+    auto games = eacp::Vector<Midway8080BWGame> {};
+
+    if (!parsed.isArray())
+        return "Expected a JSON array of games";
+
+    try
+    {
         Miro::fromJSON(games, parsed);
     }
     catch (const std::exception& error)

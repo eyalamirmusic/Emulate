@@ -19,7 +19,7 @@ std::optional<int>
     cli.option("--rom-file",
                commandLine.settings.romFiles,
                "a ROM file name in the folder or zip, repeated in socket order");
-    cli.option("--games", commandLine.games, "a JSON game list to add");
+    cli.option("--games", commandLine.games, "a JSON game list to add, and keep for later runs");
     cli.option("--crt", crt, "the screen's look")
         .choices({"off", "clean", "arcade"});
     cli.option("--pacing", pacing, "what paces the frames")

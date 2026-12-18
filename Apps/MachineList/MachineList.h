@@ -26,13 +26,15 @@ DriverRegistry& getDriverRegistry();
 
 std::string_view getDefaultMachineName();
 
-// Adds the games of a JSON game list file (see addMidway8080BWGames). Returns
-// why it failed, or empty.
+// Adds the games of a JSON game list file, read by its board's parser (see
+// GameLists.h and getBuiltInGameListFormats). Returns why it failed, or empty.
 std::string addGameList(const std::string& path);
 
 // The driver to run: the named one; with no name but ROMs, the registry's best
-// complete match for them, else the generic board they fit; with neither, the
-// default. Null, with `error` set, when there is none.
+// complete match for them, else the generic board when at least one of the
+// files it would take is there; with neither, the default. Null, with `error`
+// set, when there is none: the ROMs can't be opened, or no supported driver
+// recognises them.
 const DriverInfo* resolveDriver(std::string_view name,
                                 const MachineSettings& settings,
                                 std::string& error);

@@ -19,7 +19,10 @@ add_library(EmulateDrivers STATIC
         NamcoZ80Maze/NamcoZ80Maze.cpp
         NamcoZ80Maze/NamcoZ80MazeDrivers.cpp
         Registry/BuiltInDrivers.cpp
-        Registry/DriverRegistry.cpp)
+        Registry/DriverRegistry.cpp
+        Registry/GameLists.cpp
+        Technos68k/Technos68k.cpp
+        Technos68k/Technos68kDrivers.cpp)
 
 add_library(Emulate::Drivers ALIAS EmulateDrivers)
 

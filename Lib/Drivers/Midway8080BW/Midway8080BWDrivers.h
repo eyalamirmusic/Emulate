@@ -43,4 +43,9 @@ void addMidway8080BWDrivers(DriverRegistry& registry);
 // failing one stay added.
 std::string addMidway8080BWGames(DriverRegistry& registry, std::string_view json);
 
+// The same, from an already parsed array: the board's game list parser (see
+// GameLists.h).
+std::string addParsedMidway8080BWGames(DriverRegistry& registry,
+                                       const Miro::JSON& parsed);
+
 } // namespace Emulate

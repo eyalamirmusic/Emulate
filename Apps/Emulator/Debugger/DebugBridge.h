@@ -55,6 +55,10 @@ public:
     void setRegister(int cpu, int index, std::uint32_t value);
     void setGfxColour(int gfxSet, int colour);
 
+    // What the windows are looking at, for the spaces too big to copy whole.
+    // Cheap to call every refresh: it is passed on only when it changes.
+    void setViewedAddresses(const DebugViewedAddresses& viewedToUse);
+
     // Emulation thread.
 
     // Runs what the UI asked for since the last call.
@@ -88,6 +92,7 @@ private:
     Processor* processorAt(int cpu) const;
     eacp::Vector<AddressSpace*> collectSpaces() const;
     void takeSnapshot(DebugSnapshot& snapshot);
+    void takeSpace(const AddressSpace& space, int index, DebugSnapshot& snapshot);
     void takeVideo(DebugSnapshot& snapshot);
 
     Machine& machine;
@@ -101,6 +106,10 @@ private:
     bool paused = false;
     bool stepRequested = false;
     eacp::Vector<int> gfxColours;
+    DebugViewedAddresses viewed;
+
+    // UI thread only: the last one passed on.
+    DebugViewedAddresses postedViewed;
 
     std::atomic<bool> visible {false};
     std::atomic<bool> pausedFlag {false};

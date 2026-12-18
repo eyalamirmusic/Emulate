@@ -20,3 +20,7 @@ endif ()
 if (TARGET emulate-m6502)
     target_sources(EmulateTests PRIVATE M6502ProcessorTests.cpp)
 endif ()
+
+if (TARGET emulate-m68000)
+    target_sources(EmulateTests PRIVATE M68000ProcessorTests.cpp)
+endif ()

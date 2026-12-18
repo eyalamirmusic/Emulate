@@ -1,6 +1,8 @@
 // AddressSpace and Bank: RAM and ROM on the direct-pointer path, handlers
 // with range offsets, mirroring, ranges that split a page, later mappings
-// replacing earlier ones, bank switching, and what unmapped addresses do.
+// replacing earlier ones, bank switching, and what unmapped addresses do;
+// then big-endian words: lane masks, byte/word handler interop, words that
+// cross pages or mappings, mirrors and banks.
 
 #include <Emulate/Memory/AddressSpace.h>
 #include <Emulate/Memory/Bank.h>
@@ -271,6 +273,218 @@ auto tBankOutlivesSpace = test("AddressSpace/bankSurvivesItsSpace") = []
 
     bank.select(1);
     check(bank.getSelected() == 1);
+};
+
+struct WordAccess
+{
+    bool operator==(const WordAccess&) const = default;
+
+    std::uint32_t offset = 0;
+    std::uint16_t value = 0;
+    std::uint16_t lanes = 0;
+};
+
+auto tWordRam = test("AddressSpace/wordsAreBigEndianInMemory") = []
+{
+    auto space = AddressSpace {"program", 24};
+    auto ram = Ram {"ram", 0x4000};
+
+    space.mapRam({0xFF0000, 0xFF3FFF}, ram.getBytes());
+    space.write16(0xFF0010, 0x1234);
+
+    check(ram[0x10] == 0x12);
+    check(ram[0x11] == 0x34);
+    check(space.read16(0xFF0010) == 0x1234);
+    check(space.read(0xFF0011) == 0x34);
+
+    space.write(0xFF0011, 0x56);
+    check(space.read16(0xFF0010) == 0x1256);
+    check(space.peek16(0xFF0010) == 0x1256);
+};
+
+auto tWordRom = test("AddressSpace/wordWritesToRomAreIgnored") = []
+{
+    auto rom = std::array<std::uint8_t, 0x100> {};
+    rom[0] = 0xAB;
+    rom[1] = 0xCD;
+
+    auto space = AddressSpace {"program", 24};
+    space.mapRom({0x000000, 0x0000FF}, rom);
+    space.write16(0x000000, 0x0000);
+
+    check(space.read16(0x000000) == 0xABCD);
+    check(rom[0] == 0xAB);
+};
+
+auto tWordCrossesPage =
+    test("AddressSpace/wordAcrossPagesOrMappingsTakesBothHalves") = []
+{
+    auto ramA = Ram {"a", 0x100};
+    auto ramB = Ram {"b", 0x100};
+
+    auto space = AddressSpace {"program", 24};
+    space.mapRam({0x100000, 0x1000FF}, ramA.getBytes());
+    space.mapRam({0x100100, 0x1001FF}, ramB.getBytes());
+
+    space.write16(0x1000FF, 0xBEEF);
+    check(ramA[0xFF] == 0xBE);
+    check(ramB[0] == 0xEF);
+    check(space.read16(0x1000FF) == 0xBEEF);
+
+    space.write16(0x100101, 0x1122);
+    check(ramB[1] == 0x11);
+    check(ramB[2] == 0x22);
+    check(space.read16(0x100101) == 0x1122);
+};
+
+auto tWordSplitPage = test("AddressSpace/wordsInASplitPageReachEachMapping") = []
+{
+    auto ram = Ram {"ram", 0x100};
+    auto space = AddressSpace {"program", 24};
+    auto register16 = std::uint16_t {0x5A5A};
+
+    space.mapRam({0x200000, 0x2000FF}, ram.getBytes());
+    space.mapReadWrite16(
+        {0x200040, 0x200041},
+        [&](std::uint32_t) { return register16; },
+        [&](std::uint32_t, std::uint16_t value, std::uint16_t lanes)
+        { register16 = static_cast<std::uint16_t>((register16 & ~lanes)
+                                                  | (value & lanes)); });
+
+    space.write16(0x20003E, 0x0102);
+    space.write16(0x200042, 0x0304);
+    check(space.read16(0x20003E) == 0x0102);
+    check(space.read16(0x200042) == 0x0304);
+    check(ram[0x42] == 0x03);
+
+    check(space.read16(0x200040) == 0x5A5A);
+    space.write16(0x200040, 0xC0DE);
+    check(register16 == 0xC0DE);
+    check(ram[0x40] == 0);
+
+    // A word straddling RAM and the register.
+    space.write16(0x20003F, 0x7788);
+    check(ram[0x3F] == 0x77);
+    check(register16 == 0x88DE);
+};
+
+auto tLanes = test("AddressSpace/byteWritesReachWordHandlersAsOneLane") = []
+{
+    auto space = AddressSpace {"program", 24};
+    auto writes = eacp::Vector<WordAccess> {};
+
+    space.mapWrite16({0x300000, 0x30000F},
+                     [&](std::uint32_t offset, std::uint16_t value, std::uint16_t lanes)
+                     { writes.add({offset, value, lanes}); });
+
+    space.write16(0x300004, 0x1234);
+    space.write(0x300006, 0xAB);
+    space.write(0x300009, 0xCD);
+
+    check(writes.size() == 3);
+    check(writes[0] == WordAccess {4, 0x1234, Emulate::ByteLanes::both});
+    check(writes[1] == WordAccess {6, 0xABAB, Emulate::ByteLanes::upper});
+    check(writes[2] == WordAccess {8, 0xCDCD, Emulate::ByteLanes::lower});
+};
+
+auto tByteReadOfWord = test("AddressSpace/byteReadsPickTheirHalfOfAWord") = []
+{
+    auto space = AddressSpace {"program", 24};
+    auto offsets = eacp::Vector<std::uint32_t> {};
+
+    space.mapRead16({0x400000, 0x4000FF},
+                    [&](std::uint32_t offset)
+                    {
+                        offsets.add(offset);
+                        return static_cast<std::uint16_t>(0xA000 + offset);
+                    });
+
+    check(space.read(0x400010) == 0xA0);
+    check(space.read(0x400011) == 0x10);
+    check(space.read16(0x400020) == 0xA020);
+
+    check(offsets.size() == 3);
+    check(offsets[0] == 0x10);
+    check(offsets[1] == 0x10);
+    check(offsets[2] == 0x20);
+};
+
+auto tWordOverBytes = test("AddressSpace/wordAccessOverByteHandlersIsTwoBytes") = []
+{
+    auto space = AddressSpace {"program", 24};
+    auto writes = eacp::Vector<Access> {};
+
+    space.mapReadWrite(
+        {0x500000, 0x500003},
+        [](std::uint32_t offset)
+        { return static_cast<std::uint8_t>(0x10 + offset); },
+        [&](std::uint32_t offset, std::uint8_t value)
+        { writes.add({offset, value}); });
+
+    check(space.read16(0x500002) == 0x1213);
+
+    space.write16(0x500000, 0xAABB);
+    check(writes.size() == 2);
+    check(writes[0] == Access {0, 0xAA});
+    check(writes[1] == Access {1, 0xBB});
+};
+
+auto tWordMirror = test("AddressSpace/wordHandlersSeeTheOffsetInEveryMirror") = []
+{
+    auto space = AddressSpace {"program", 24};
+    auto writes = eacp::Vector<WordAccess> {};
+
+    space.mapReadWrite16(
+        {0x600000, 0x600007, 0x0F0000},
+        [](std::uint32_t offset)
+        { return static_cast<std::uint16_t>(0x1100 + offset); },
+        [&](std::uint32_t offset, std::uint16_t value, std::uint16_t lanes)
+        { writes.add({offset, value, lanes}); });
+
+    check(space.read16(0x650006) == 0x1106);
+    check(space.read(0x6F0003) == 0x02);
+
+    space.write16(0x6A0004, 0x4242);
+    check(writes.size() == 1);
+    check(writes[0] == WordAccess {4, 0x4242, Emulate::ByteLanes::both});
+};
+
+auto tWordBank = test("AddressSpace/wordsFollowTheSelectedBank") = []
+{
+    auto pageA = Ram {"pageA", 0x200};
+    auto pageB = Ram {"pageB", 0x200};
+
+    auto bank = Bank {"pages"};
+    bank.addEntry(pageA.getBytes());
+    bank.addEntry(pageB.getBytes());
+
+    auto space = AddressSpace {"program", 24};
+    space.mapBank({0x700000, 0x7001FF}, bank, BankAccess::readWrite);
+
+    space.write16(0x7000FE, 0x0A0B);
+    space.write16(0x7000FF, 0x0C0D);
+    bank.select(1);
+    space.write16(0x700100, 0x1B1C);
+
+    check(pageA[0xFE] == 0x0A);
+    check(pageA[0xFF] == 0x0C);
+    check(pageA[0x100] == 0x0D);
+    check(pageB[0x100] == 0x1B);
+    check(space.read16(0x700100) == 0x1B1C);
+
+    bank.select(0);
+    check(space.read16(0x7000FF) == 0x0C0D);
+};
+
+auto tWordUnmapped = test("AddressSpace/unmappedWordsUseTheUnmappedValue") = []
+{
+    auto space = AddressSpace {"program", 24};
+    space.setUnmappedValue(0x5C);
+
+    check(space.read16(0x123456) == 0x5C5C);
+    check(space.read16(0xFFFFFF) == 0x5C5C);
+    space.write16(0x123456, 0x0000);
+    check(space.peek16(0x123456) == 0x5C5C);
 };
 } // namespace
 } // namespace AddressSpaceTests

@@ -86,6 +86,26 @@ auto tZip = test("RomLoader/findsFilesInsideAZipFolder") = []
     check(image.bytes == rom);
 };
 
+auto tNestedZip = test("RomLoader/readsTheSetInsideAWrapperZip") = []
+{
+    auto rom = loadTestRom();
+    auto folder = ScratchFolder {"EmulateRomNestedZip"};
+    auto inner = zipChips(rom);
+
+    auto wrapper = eacp::Zip::Writer {};
+    wrapper.add("download/board.zip", eacp::Span<const std::uint8_t> {inner});
+    auto zipPath = folder.path / "wrapper.zip";
+    writeBytes(zipPath, wrapper.finish());
+
+    auto source = RomSource {zipPath};
+    check(source.isValid());
+    check(source.listFiles().size() == 5);
+
+    auto image = Emulate::loadRoms(source, Midway8080BW::getRomLayout(socketNames));
+    check(image.isValid());
+    check(image.bytes == rom);
+};
+
 auto tSingleImage = test("RomLoader/loadsOneWholeImage") = []
 {
     auto folder = ScratchFolder {"EmulateRomSingle"};
@@ -209,6 +229,129 @@ auto tMachineFromZip = test("RomLoader/machineFromAZipRunsAsFromBytes") = []
         check(a.picture.hash() == b.picture.hash());
         check(a.audio.hash() == b.audio.hash());
     }
+};
+
+Emulate::RomFile interleaved(std::string name, int offset, int size, int stride, int lane)
+{
+    auto file = Emulate::RomFile {};
+    file.name = std::move(name);
+    file.offset = offset;
+    file.size = size;
+    file.stride = stride;
+    file.lane = lane;
+    return file;
+}
+
+Emulate::RomLayout layoutOf(int regionSize,
+                            std::initializer_list<Emulate::RomFile> files)
+{
+    auto layout = Emulate::RomLayout {};
+    layout.regionSize = regionSize;
+
+    for (auto& file: files)
+        layout.files.add(file);
+
+    return layout;
+}
+
+auto tEvenOdd = test("RomLoader/interleavesEvenAndOddChips") = []
+{
+    auto folder = ScratchFolder {"EmulateRomEvenOdd"};
+    writeBytes(folder.path / "prog.even", Bytes {0x10, 0x12, 0x14, 0x16});
+    writeBytes(folder.path / "prog.odd", Bytes {0x11, 0x13, 0x15, 0x17});
+
+    auto layout = layoutOf(12,
+                           {interleaved("prog.even", 2, 4, 2, 0),
+                            interleaved("prog.odd", 2, 4, 2, 1)});
+
+    auto image = Emulate::loadRoms(RomSource {folder.path}, layout);
+    check(image.isValid());
+    check(image.bytes
+          == Bytes {0xFF,
+                    0xFF,
+                    0x10,
+                    0x11,
+                    0x12,
+                    0x13,
+                    0x14,
+                    0x15,
+                    0x16,
+                    0x17,
+                    0xFF,
+                    0xFF});
+};
+
+auto tFourWay = test("RomLoader/interleavesFourChips") = []
+{
+    auto folder = ScratchFolder {"EmulateRomFourWay"};
+    auto layout = layoutOf(8, {});
+
+    for (auto lane = 0; lane < 4; ++lane)
+    {
+        auto name = eacp::Strings::format("chip{}", lane);
+        auto chip = Bytes {};
+        chip.add(static_cast<std::uint8_t>(lane));
+        chip.add(static_cast<std::uint8_t>(4 + lane));
+        writeBytes(folder.path / name, chip);
+        layout.files.add(interleaved(name, 0, 2, 4, lane));
+    }
+
+    auto image = Emulate::loadRoms(RomSource {folder.path}, layout);
+    check(image.isValid());
+    check(image.bytes == Bytes {0, 1, 2, 3, 4, 5, 6, 7});
+};
+
+auto tBadInterleave = test("RomLoader/rejectsABadInterleave") = []
+{
+    auto folder = ScratchFolder {"EmulateRomBadInterleave"};
+    writeBytes(folder.path / "prog.odd", Bytes {1, 2, 3, 4});
+    auto source = RomSource {folder.path};
+
+    auto errorFor = [&](const Emulate::RomFile& file, int regionSize)
+    { return Emulate::loadRoms(source, layoutOf(regionSize, {file})).error; };
+
+    check(errorFor(interleaved("prog.odd", 0, 4, 2, 2), 8)
+          == "prog.odd: lane 2 is not within a stride of 2");
+    check(errorFor(interleaved("prog.odd", 0, 4, 0, 0), 8)
+          == "prog.odd: lane 0 is not within a stride of 0");
+    check(errorFor(interleaved("prog.odd", 0, 4, 2, -1), 8)
+          == "prog.odd: lane -1 is not within a stride of 2");
+
+    // The odd chip's last byte lands on byte 7, so a 7-byte region is short.
+    check(errorFor(interleaved("prog.odd", 0, 4, 2, 1), 7)
+          == "prog.odd: does not fit in the ROM region");
+    check(errorFor(interleaved("prog.odd", 0, 4, 2, 1), 8).empty());
+};
+
+auto tInterleavedCrc = test("RomLoader/checksEachInterleavedChipsCrc") = []
+{
+    auto folder = ScratchFolder {"EmulateRomInterleavedCrc"};
+    auto even = Bytes {0x10, 0x12};
+    auto odd = Bytes {0x11, 0x13};
+    writeBytes(folder.path / "prog.even", even);
+    writeBytes(folder.path / "prog.odd", odd);
+
+    auto evenFile = interleaved("prog.even", 0, 2, 2, 0);
+    auto oddFile = interleaved("prog.odd", 0, 2, 2, 1);
+    evenFile.crc32 = Emulate::crc32(eacp::Span<const std::uint8_t> {even});
+    oddFile.crc32 = Emulate::crc32(eacp::Span<const std::uint8_t> {even});
+
+    auto image =
+        Emulate::loadRoms(RomSource {folder.path}, layoutOf(4, {evenFile, oddFile}));
+
+    check(!image.isValid());
+    check(image.error
+          == eacp::Strings::format(
+              "prog.odd: CRC32 {}, expected {}",
+              Emulate::toHex(Emulate::crc32(eacp::Span<const std::uint8_t> {odd})),
+              Emulate::toHex(*oddFile.crc32)));
+
+    oddFile.crc32 = Emulate::crc32(eacp::Span<const std::uint8_t> {odd});
+    image =
+        Emulate::loadRoms(RomSource {folder.path}, layoutOf(4, {evenFile, oddFile}));
+
+    check(image.isValid());
+    check(image.bytes == Bytes {0x10, 0x11, 0x12, 0x13});
 };
 } // namespace
 } // namespace RomLoaderTests

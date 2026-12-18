@@ -20,20 +20,20 @@ constexpr auto requestTimeout = eacp::Time::MS {100};
 constexpr int maxFramesPerWake = 4;
 
 constexpr int numButtons = static_cast<int>(Button::count);
-static_assert(numButtons <= 32);
+static_assert(numButtons <= 64);
 
-std::uint32_t toBits(const Inputs& inputs) noexcept
+std::uint64_t toBits(const Inputs& inputs) noexcept
 {
-    auto bits = std::uint32_t {0};
+    auto bits = std::uint64_t {0};
 
     for (auto i = 0; i < numButtons; ++i)
         if (inputs.isDown(static_cast<Button>(i)))
-            bits |= std::uint32_t {1} << i;
+            bits |= std::uint64_t {1} << i;
 
     return bits;
 }
 
-void applyBits(std::uint32_t bits, Inputs& inputs) noexcept
+void applyBits(std::uint64_t bits, Inputs& inputs) noexcept
 {
     for (auto i = 0; i < numButtons; ++i)
         inputs.set(static_cast<Button>(i), (bits >> i & 1) != 0);

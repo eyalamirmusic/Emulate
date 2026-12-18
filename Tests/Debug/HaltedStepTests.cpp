@@ -1,4 +1,4 @@
-// Stepping a halted processor, the same on all four CPUs: stepping the
+// Stepping a halted processor, the same on all five CPUs: stepping the
 // instruction that halts stops as soon as it has halted; a step from halted
 // waits for the wake, takes it and stops before the next instruction (the
 // interrupt handler's first); with nothing to wake it the step gives up after
@@ -7,6 +7,7 @@
 
 #include <Emulate/CPU/I8080Processor.h>
 #include <Emulate/CPU/M6502Processor.h>
+#include <Emulate/CPU/M68000Processor.h>
 #include <Emulate/CPU/M6809Processor.h>
 #include <Emulate/CPU/Z80Processor.h>
 #include <Emulate/Emulate.h>
@@ -147,6 +148,16 @@ void load6502(HaltRig<Emulate::M6502Processor>& rig)
 {
     rig.load(0x1000, {0xEA, 0xEA, 0x4C, 0x00, 0x10});
     rig.load(0xFFFC, {0x00, 0x10});
+}
+
+// 68000: reset to 1000h, STOP #2000h (interrupts unmasked), then BRA *.
+// The level 4 autovector's handler at 2000h spins too.
+void load68000(HaltRig<Emulate::M68000Processor>& rig)
+{
+    rig.load(0x0000, {0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x10, 0x00});
+    rig.load(0x0070, {0x00, 0x00, 0x20, 0x00});
+    rig.load(0x1000, {0x4E, 0x72, 0x20, 0x00, 0x60, 0xFE});
+    rig.load(0x2000, {0x60, 0xFE});
 }
 
 // Runs to the halting instruction and halts the CPU there, stepping the
@@ -323,6 +334,11 @@ constexpr auto m6502Ready = Scenario {.haltAt = 0x1001,
                                       .wakeLevel = false,
                                       .haltsByInstruction = false};
 
+constexpr auto m68000Stop =
+    Scenario {.haltAt = 0x1000,
+              .wokenAt = 0x2000,
+              .wakeLine = Emulate::M68000Processor::interruptLine(4)};
+
 void loadCwai(HaltRig<Emulate::M6809Processor>& rig)
 {
     load6809(rig, 0x3C);
@@ -359,6 +375,13 @@ auto tM6809Sync = test("HaltedStep/m6809Sync") = []
     checkStepWakes<Emulate::M6809Processor>(m6809Sync, loadSync);
     checkStepGivesUp<Emulate::M6809Processor>(m6809Sync, loadSync);
     checkStepsChangeNothing<Emulate::M6809Processor>(m6809Sync, loadSync);
+};
+
+auto tM68000 = test("HaltedStep/m68000Stop") = []
+{
+    checkStepWakes<Emulate::M68000Processor>(m68000Stop, load68000);
+    checkStepGivesUp<Emulate::M68000Processor>(m68000Stop, load68000);
+    checkStepsChangeNothing<Emulate::M68000Processor>(m68000Stop, load68000);
 };
 
 // The 6502 cannot halt itself, so a run without the debugger has no RDY to

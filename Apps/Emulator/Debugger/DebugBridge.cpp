@@ -1,5 +1,7 @@
 #include "DebugBridge.h"
 
+#include "DebugAddresses.h"
+
 #include <Emulate/Debug/DebugViews.h>
 #include <Emulate/Memory/AddressSpace.h>
 #include <Emulate/Video/Bitmap.h>
@@ -170,6 +172,15 @@ void DebugBridge::setGfxColour(int gfxSet, int colour)
         });
 }
 
+void DebugBridge::setViewedAddresses(const DebugViewedAddresses& viewedToUse)
+{
+    if (viewedToUse == postedViewed)
+        return;
+
+    postedViewed = viewedToUse;
+    post([this, viewedToUse] { viewed = viewedToUse; });
+}
+
 void DebugBridge::runCommands()
 {
     {
@@ -246,6 +257,27 @@ void DebugBridge::takeSnapshot(DebugSnapshot& snapshot)
         snapshot.stoppedAddress = debugger.getStoppedAddress();
     }
 
+    snapshot.cpus.clear();
+
+    for (auto* processor: processors)
+    {
+        auto cpu = DebugSnapshot::Cpu {};
+        cpu.name = processor->getName();
+        cpu.registers = processor->getDebugRegisters();
+        cpu.pc = processor->getProgramCounter();
+        cpu.flags = processor->getFlagsText();
+        cpu.disassembler = processor->getDisassembler();
+        cpu.instructionAlignment = processor->getInstructionAlignment();
+        cpu.breakpoints = debugger.getBreakpoints(*processor);
+
+        auto programSpaces = processor->getAddressSpaces();
+
+        if (!programSpaces.empty())
+            cpu.programSpace = spaces.getIndexOf(programSpaces[0]);
+
+        snapshot.cpus.add(std::move(cpu));
+    }
+
     // Kept the same size from one snapshot to the next, so the copies reuse
     // their storage.
     if (snapshot.spaces.size() != spaces.size())
@@ -257,41 +289,84 @@ void DebugBridge::takeSnapshot(DebugSnapshot& snapshot)
     }
 
     for (auto i = 0; i < spaces.size(); ++i)
-    {
-        auto& space = *spaces[i];
-        auto& copy = snapshot.spaces[i];
-        auto count = static_cast<int>(
-            std::min<std::uint32_t>(space.getAddressMask() + 1, DebugSnapshot::maxBytes));
-
-        copy.name = space.getName();
-        copy.addressBits = space.getAddressBits();
-        copy.bytes.resize(count, 0);
-
-        for (auto address = 0; address < count; ++address)
-            copy.bytes[address] = space.peek(static_cast<std::uint32_t>(address));
-    }
-
-    snapshot.cpus.clear();
-
-    for (auto* processor: processors)
-    {
-        auto cpu = DebugSnapshot::Cpu {};
-        cpu.name = processor->getName();
-        cpu.registers = processor->getDebugRegisters();
-        cpu.pc = processor->getProgramCounter();
-        cpu.flags = processor->getFlagsText();
-        cpu.disassembler = processor->getDisassembler();
-        cpu.breakpoints = debugger.getBreakpoints(*processor);
-
-        auto programSpaces = processor->getAddressSpaces();
-
-        if (!programSpaces.empty())
-            cpu.programSpace = spaces.getIndexOf(programSpaces[0]);
-
-        snapshot.cpus.add(std::move(cpu));
-    }
+        takeSpace(*spaces[i], i, snapshot);
 
     takeVideo(snapshot);
+}
+
+// A space of up to maxBytes is copied whole, as it always was. A bigger one
+// would cost megabytes a refresh, so only what the windows can show is copied:
+// the listing's reach around each program counter that addresses it and
+// around the listing's own address, and the memory view's rows. A part looked
+// at for the first time shows in the snapshot after it.
+void DebugBridge::takeSpace(const AddressSpace& space,
+                            int index,
+                            DebugSnapshot& snapshot)
+{
+    auto& copy = snapshot.spaces[index];
+    copy.name = space.getName();
+    copy.addressBits = space.getAddressBits();
+    copy.addressMask = space.getAddressMask();
+
+    auto size = std::uint64_t {copy.addressMask} + 1;
+    auto used = 0;
+
+    auto addWindow = [&](std::uint64_t from, std::uint64_t to)
+    {
+        to = std::min(to, size);
+
+        if (from >= to)
+            return;
+
+        if (used == copy.windows.size())
+            copy.windows.create();
+
+        auto& window = copy.windows[used++];
+        auto count = static_cast<int>(to - from);
+
+        window.start = static_cast<std::uint32_t>(from);
+        window.bytes.resize(count, 0);
+
+        for (auto offset = 0; offset < count; ++offset)
+            window.bytes[offset] =
+                space.peek(window.start + static_cast<std::uint32_t>(offset));
+    };
+
+    auto addListingAround = [&](std::uint32_t address)
+    {
+        address &= copy.addressMask;
+        auto before = static_cast<std::uint32_t>(DebugAddresses::listingBytesBefore);
+        auto from = address >= before ? address - before : 0u;
+        addWindow(from, std::uint64_t {address} + DebugAddresses::listingBytesAfter);
+    };
+
+    auto& cpus = snapshot.cpus;
+
+    if (size <= static_cast<std::uint64_t>(DebugSnapshot::maxBytes))
+    {
+        addWindow(0, size);
+    }
+    else
+    {
+        for (auto& cpu: cpus)
+            if (cpu.programSpace == index)
+                addListingAround(cpu.pc);
+
+        if (viewed.listingCpu >= 0 && viewed.listingCpu < cpus.size()
+            && cpus[viewed.listingCpu].programSpace == index)
+            addListingAround(viewed.listingAddress);
+
+        if (viewed.memorySpace == index)
+        {
+            auto from = std::uint64_t {viewed.memoryStart & copy.addressMask};
+            auto length = std::min<std::uint64_t>(viewed.memoryLength,
+                                                  DebugSnapshot::maxBytes);
+            addWindow(from, from + length);
+        }
+    }
+
+    while (copy.windows.size() > used)
+        copy.windows.pop_back();
 }
 
 void DebugBridge::takeVideo(DebugSnapshot& snapshot)

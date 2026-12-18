@@ -4,7 +4,7 @@
 #include <eacp/Core/Utils/Format.h>
 #include <eacp/Core/Utils/Sha256.h>
 
-#include <algorithm>
+#include <cstdint>
 
 namespace Emulate
 {
@@ -25,12 +25,35 @@ std::string sha256Of(eacp::Span<const std::uint8_t> bytes)
 
 std::string checkLayout(const RomFile& file, const RomLayout& layout)
 {
-    if (file.offset < 0 || file.size <= 0
-        || file.offset + file.size > layout.regionSize)
+    if (file.stride < 1 || file.lane < 0 || file.lane >= file.stride)
+        return eacp::Strings::format("{}: lane {} is not within a stride of {}",
+                                     file.name,
+                                     file.lane,
+                                     file.stride);
+
+    if (file.offset < 0 || file.size <= 0)
+        return eacp::Strings::format("{}: does not fit in the ROM region",
+                                     file.name);
+
+    auto lastByte = std::int64_t {file.offset} + file.lane
+                    + std::int64_t {file.size - 1} * file.stride;
+
+    if (lastByte >= layout.regionSize)
         return eacp::Strings::format("{}: does not fit in the ROM region",
                                      file.name);
 
     return {};
+}
+
+void place(Bytes& region, const RomFile& file, const Bytes& bytes)
+{
+    auto target = file.offset + file.lane;
+
+    for (auto byte: bytes)
+    {
+        region[target] = byte;
+        target += file.stride;
+    }
 }
 } // namespace
 
@@ -96,7 +119,7 @@ RomImage loadRoms(const RomSource& source, const RomLayout& layout)
         if (!image.isValid())
             return image;
 
-        std::copy(bytes->begin(), bytes->end(), image.bytes.begin() + file.offset);
+        place(image.bytes, file, *bytes);
     }
 
     return image;

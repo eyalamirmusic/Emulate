@@ -9,7 +9,12 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <eacp/Core/Utils/Format.h>
 #include <eacp/Core/Utils/Zip.h>
+
+#include <array>
+#include <string>
+#include <string_view>
 
 namespace RegistryTests
 {
@@ -342,6 +347,94 @@ auto tJson = test("Registry/registersGamesFromJson") = []
     check(!Emulate::addMidway8080BWGames(registry, R"({"name": "x"})").empty());
     check(!Emulate::addMidway8080BWGames(registry, "not json").empty());
     check(registry.find("nofiles") == nullptr);
+};
+
+// A second board's game list parser, counting the games it is handed.
+int otherBoardGames = 0;
+
+std::string addOtherBoardGames(DriverRegistry&, const Miro::JSON& games)
+{
+    otherBoardGames += static_cast<int>(games.asArray().size());
+    return {};
+}
+
+constexpr auto listFormats = std::array<Emulate::GameListFormat, 2> {
+    Emulate::GameListFormat {"midway8080bw", Emulate::addParsedMidway8080BWGames},
+    Emulate::GameListFormat {"otherboard", addOtherBoardGames},
+};
+
+eacp::Span<const Emulate::GameListFormat> getListFormats()
+{
+    return {listFormats.data(), static_cast<int>(listFormats.size())};
+}
+
+constexpr auto oneGame = std::string_view {
+    R"([{"name": "listgame", "roms": {"files": [{"name": "l.0", "size": 8192}]}}])"};
+
+std::string makeList(std::string_view boardKey)
+{
+    return eacp::Strings::format(R"({{{} "games": {}}})", boardKey, oneGame);
+}
+
+auto tListBoard = test("Registry/gameListBoardPicksTheParser") = []
+{
+    auto registry = Emulate::makeBuiltInRegistry();
+    auto drivers = registry.size();
+    otherBoardGames = 0;
+
+    auto other = R"({"board": "otherboard", "games": [{}, {}]})";
+    check(Emulate::addGameList(registry, other, getListFormats()).empty());
+    check(otherBoardGames == 2);
+    check(registry.size() == drivers);
+
+    auto midway = makeList(R"("board": "midway8080bw",)");
+    check(Emulate::addGameList(registry, midway, getListFormats()).empty());
+    check(registry.find("listgame") != nullptr);
+    check(otherBoardGames == 2);
+};
+
+auto tListDefault = test("Registry/gameListWithoutBoardIsMidway") = []
+{
+    otherBoardGames = 0;
+
+    auto withoutBoard = Emulate::makeBuiltInRegistry();
+    check(Emulate::addGameList(withoutBoard, makeList(""), getListFormats())
+              .empty());
+    check(withoutBoard.find("listgame") != nullptr);
+
+    auto bareArray = Emulate::makeBuiltInRegistry();
+    check(Emulate::addGameList(bareArray, oneGame, getListFormats()).empty());
+    check(bareArray.find("listgame") != nullptr);
+    check(otherBoardGames == 0);
+
+    // The built-in formats read the older lists the same way.
+    auto builtIn = Emulate::makeBuiltInRegistry();
+    auto formats = Emulate::getBuiltInGameListFormats();
+    check(!formats.empty() && formats[0].board == "midway8080bw");
+    check(Emulate::addGameList(builtIn, oneGame, formats).empty());
+    check(builtIn.find("listgame") != nullptr);
+};
+
+auto tListUnknownBoard = test("Registry/gameListUnknownBoardFails") = []
+{
+    auto registry = Emulate::makeBuiltInRegistry();
+    auto drivers = registry.size();
+
+    auto unknown = makeList(R"("board": "nosuchboard",)");
+    auto error = Emulate::addGameList(registry, unknown, getListFormats());
+    check(error.find("Unknown board \"nosuchboard\"") != std::string::npos);
+    check(error.find("otherboard") != std::string::npos);
+    check(registry.size() == drivers);
+
+    check(!Emulate::addGameList(registry, makeList(R"("board": 3,)"), getListFormats())
+               .empty());
+    check(!Emulate::addGameList(registry, R"({"board": "midway8080bw"})", getListFormats())
+               .empty());
+    check(!Emulate::addGameList(registry, "\"text\"", getListFormats()).empty());
+    check(!Emulate::addGameList(registry, "not json", getListFormats()).empty());
+    check(!Emulate::addGameList(registry, unknown, Emulate::getBuiltInGameListFormats())
+               .empty());
+    check(registry.size() == drivers);
 };
 } // namespace
 } // namespace RegistryTests

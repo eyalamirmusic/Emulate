@@ -27,6 +27,24 @@ struct AddressRange
 using ReadHandler = std::function<std::uint8_t(std::uint32_t offset)>;
 using WriteHandler = std::function<void(std::uint32_t offset, std::uint8_t value)>;
 
+// Which byte lanes of a 16-bit bus a write drives. The upper lane is the byte
+// at the even address (big-endian). Lane masks are also the bits of the word
+// that carry data: keep a register with `reg = (reg & ~mask) | (value & mask)`.
+namespace ByteLanes
+{
+constexpr std::uint16_t upper = 0xFF00;
+constexpr std::uint16_t lower = 0x00FF;
+constexpr std::uint16_t both = 0xFFFF;
+} // namespace ByteLanes
+
+// Word handlers get the byte offset of the word into their range; it is always
+// even. A write handler gets the lanes written: a byte write reaches it as
+// one lane, with the byte copied into both halves of `value`, as a 68000 bus
+// does it.
+using Read16Handler = std::function<std::uint16_t(std::uint32_t offset)>;
+using Write16Handler = std::function<void(
+    std::uint32_t offset, std::uint16_t value, std::uint16_t laneMask)>;
+
 enum class BankAccess
 {
     readOnly,
@@ -44,6 +62,13 @@ enum class BankAccess
 //
 // Mapping is for setup and the rare remap; run-time switching goes through
 // Bank::select(), which only repoints pages.
+//
+// A 16-bit CPU (the 68000) uses read16()/write16() as well: big-endian words,
+// the even address holding the high byte, memory kept in bus byte order. A
+// word within one direct page is two loads. Word handlers (mapRead16 and
+// friends) serve board registers; a byte access there reaches them as one
+// lane, and a word access over byte handlers, or one that is odd or crosses
+// a page, becomes two byte accesses.
 class AddressSpace
 {
 public:
@@ -65,6 +90,14 @@ public:
     void mapRead(AddressRange range, ReadHandler handler);
     void mapWrite(AddressRange range, WriteHandler handler);
     void mapReadWrite(AddressRange range, ReadHandler read, WriteHandler write);
+
+    // Word handlers. The range starts on an even address and ends on an odd
+    // one, so every word in it is whole.
+    void mapRead16(AddressRange range, Read16Handler handler);
+    void mapWrite16(AddressRange range, Write16Handler handler);
+    void mapReadWrite16(AddressRange range,
+                        Read16Handler read,
+                        Write16Handler write);
 
     // Writes here do nothing and are not reported as unmapped.
     void ignoreWrites(AddressRange range);
@@ -104,6 +137,36 @@ public:
         writeSlow(address, value);
     }
 
+    // A big-endian word: the byte at `address` is the high one.
+    std::uint16_t read16(std::uint32_t address)
+    {
+        address &= addressMask;
+        auto& page = reads.pages[static_cast<int>(address >> pageBits)];
+        auto inPage = address & pageMask;
+
+        if (page.direct != nullptr && inPage != pageMask)
+            return static_cast<std::uint16_t>((page.direct[inPage] << 8)
+                                              | page.direct[inPage + 1]);
+
+        return read16Slow(address);
+    }
+
+    void write16(std::uint32_t address, std::uint16_t value)
+    {
+        address &= addressMask;
+        auto& page = writes.pages[static_cast<int>(address >> pageBits)];
+        auto inPage = address & pageMask;
+
+        if (page.direct != nullptr && inPage != pageMask)
+        {
+            page.direct[inPage] = static_cast<std::uint8_t>(value >> 8);
+            page.direct[inPage + 1] = static_cast<std::uint8_t>(value);
+            return;
+        }
+
+        write16Slow(address, value);
+    }
+
     // A debugger's read: the byte a read would see, with no side effects. RAM,
     // ROM and the selected entry of a bank are read directly; no handler runs.
     // Over handlers, the peek handler covering the address answers if one was
@@ -114,6 +177,9 @@ public:
     // A debugger's write: changes RAM, or a bank mapped for writing, directly.
     // ROM, handlers and unmapped space are left alone, and it returns false.
     bool poke(std::uint32_t address, std::uint8_t value);
+
+    // peek() of the two bytes of a big-endian word.
+    std::uint16_t peek16(std::uint32_t address) const;
 
     // What peek() returns over a range of handlers: the latch or register a
     // read there would show. It must not change anything. Ranges map as
@@ -136,7 +202,8 @@ private:
         ignored,
         memory,
         bank,
-        handler
+        handler,
+        wordHandler
     };
 
     template <typename Byte>
@@ -192,6 +259,8 @@ private:
 
     std::uint8_t readSlow(std::uint32_t address);
     void writeSlow(std::uint32_t address, std::uint8_t value);
+    std::uint16_t read16Slow(std::uint32_t address);
+    void write16Slow(std::uint32_t address, std::uint16_t value);
 
     std::string name;
     int addressBits = 16;
@@ -205,6 +274,8 @@ private:
 
     eacp::Vector<ReadHandler> readHandlers;
     eacp::Vector<WriteHandler> writeHandlers;
+    eacp::Vector<Read16Handler> read16Handlers;
+    eacp::Vector<Write16Handler> write16Handlers;
     ReadHandler unmappedRead;
     WriteHandler unmappedWrite;
 

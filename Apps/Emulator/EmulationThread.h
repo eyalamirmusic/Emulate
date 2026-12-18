@@ -101,7 +101,7 @@ private:
     TripleBuffer<Picture> pictures;
 
     // One bit per Button, so the handoff is a single lock-free store.
-    std::atomic<std::uint32_t> heldButtons {0};
+    std::atomic<std::uint64_t> heldButtons {0};
     std::atomic<bool> saveRequested {false};
     std::atomic<bool> loadRequested {false};
     std::atomic<bool> rewinding {false};

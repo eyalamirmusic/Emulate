@@ -120,6 +120,10 @@ public:
     // Decodes the instruction set; null for a processor without one.
     virtual Disassembler getDisassembler() const noexcept { return nullptr; }
 
+    // Instructions start on multiples of this many bytes: 1 for the 8-bit
+    // CPUs, 2 for one whose code is word aligned.
+    virtual int getInstructionAlignment() const noexcept { return 1; }
+
     // The buses it drives, the one the program counter addresses first.
     virtual eacp::Vector<AddressSpace*> getAddressSpaces() const { return {}; }
 

@@ -125,6 +125,26 @@ const DriverInfo* findGenericBoard(const DriverRegistry& registry)
 
     return nullptr;
 }
+
+// Whether the generic board is worth trying on a source: at least one of the
+// files the layout rules give it is there. A layout error (from --rom-file) is
+// left for loadDriver to report.
+bool fitsGenericBoard(const DriverInfo& board,
+                      const MachineSettings& settings,
+                      const RomSource& source)
+{
+    auto error = std::string {};
+    auto layout = chooseLayout(board, settings, source, error);
+
+    if (!error.empty())
+        return true;
+
+    for (auto& file: layout.files)
+        if (source.read(file.name))
+            return true;
+
+    return false;
+}
 } // namespace
 
 DriverRegistry& getDriverRegistry()
@@ -142,8 +162,9 @@ std::string addGameList(const std::string& path)
 {
     try
     {
-        return addMidway8080BWGames(getDriverRegistry(),
-                                    eacp::Files::readFile(path));
+        return addGameList(getDriverRegistry(),
+                           eacp::Files::readFile(path),
+                           getBuiltInGameListFormats());
     }
     catch (const std::exception& error)
     {
@@ -170,13 +191,24 @@ const DriverInfo* resolveDriver(std::string_view name,
         return driver;
     }
 
-    if (auto* best = registry.identifyBest(makeSource(settings)))
+    auto source = makeSource(settings);
+
+    if (!source.isValid())
+    {
+        error = eacp::Strings::format("Can't open ROMs at {}", settings.roms);
+        return nullptr;
+    }
+
+    if (auto* best = registry.identifyBest(source))
         return best;
 
-    if (auto* board = findGenericBoard(registry))
+    auto* board = findGenericBoard(registry);
+
+    if (board != nullptr && fitsGenericBoard(*board, settings, source))
         return board;
 
-    error = eacp::Strings::format("No driver matches the ROMs at {}", settings.roms);
+    error = eacp::Strings::format("No supported driver recognises the ROM set {}",
+                                  eacp::FilePath {settings.roms}.fileName());
     return nullptr;
 }
 

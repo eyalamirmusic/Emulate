@@ -23,11 +23,14 @@ std::string compose(std::string_view pattern, const Args&... args)
 }
 
 // Reads an instruction's bytes one after another from its address, wrapping
-// at the top of the 16-bit address space, and keeps them for the result.
+// at the top of the address space (16 bits unless given), and keeps them for
+// the result.
 class ByteReader
 {
 public:
-    ByteReader(const PeekFunction& peekToUse, std::uint32_t addressToUse);
+    ByteReader(const PeekFunction& peekToUse,
+               std::uint32_t addressToUse,
+               std::uint32_t addressMaskToUse = 0xFFFF);
 
     std::uint8_t next();
     std::uint16_t nextLittleEndian();
@@ -42,6 +45,7 @@ public:
 
 private:
     const PeekFunction& peek;
+    std::uint32_t addressMask = 0xFFFF;
     std::uint32_t address = 0;
     Instruction instruction;
 };
